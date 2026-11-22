@@ -6,13 +6,15 @@ import { createHash } from "node:crypto";
 describe("server proposal boundary", () => {
   it("allows only the five Android-supported tools", () => {
     const allowed = ["send_sms", "update_device", "create_reminder", "open_app", "save_memory"] as const;
+    const argsByTool: Record<(typeof allowed)[number], Record<string, string>> = {
+      send_sms: { recipient: "Asha", message: "Hi" },
+      update_device: { device_id: "flashlight", state: "on" },
+      create_reminder: { title: "Call back" },
+      open_app: { app_package: "com.example.app" },
+      save_memory: { fact: "Prefers Hindi" }
+    };
     for (const tool of allowed) {
-      const args = tool === "send_sms" ? { recipient: "Asha", message: "Hi" }
-        : tool === "update_device" ? { device_id: "flashlight", state: "on" }
-        : tool === "create_reminder" ? { title: "Call back" }
-        : tool === "open_app" ? { app_package: "com.example.app" }
-        : { fact: "Prefers Hindi" };
-      expect(filterProposedActions([{ tool, args }])).toHaveLength(1);
+      expect(filterProposedActions([{ tool, args: argsByTool[tool] }])).toHaveLength(1);
     }
   });
 
