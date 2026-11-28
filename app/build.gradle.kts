@@ -20,7 +20,7 @@ android {
     versionCode = 1
     versionName = "1.0"
 
-    buildConfigField("String", "JARVIS_BASE_URL", "\"https://ais-dev-u4be6kvqxjoz3pamzycmjp-544244335288.asia-east1.run.app\"")
+    buildConfigField("String", "JARVIS_BASE_URL", "\"https://new-assistant-dun.vercel.app\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
