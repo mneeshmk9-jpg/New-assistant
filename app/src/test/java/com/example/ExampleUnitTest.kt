@@ -830,6 +830,82 @@ class ExampleUnitTest {
         assertTrue(router.parseAndRoute("what is quantum computing?", mockDevices) is com.example.jarvis.LocalIntentResult.NotHandled)
         assertTrue(router.parseAndRoute("   ", mockDevices) is com.example.jarvis.LocalIntentResult.NotHandled)
     }
+
+    @Test
+    fun testVercelContractFourFlowsEndToEnd() {
+        // Verify deployed Vercel base URL without trailing slash or /api/assistant
+        assertEquals("https://new-assistant-dun.vercel.app", BuildConfig.JARVIS_BASE_URL)
+
+        // Flow 1: Plain query ("aaj ka din kya hai?") -> text_delta + done, no actions
+        val plainBuffer = com.example.jarvis.JarvisStreamEventBuffer(AssistantViewModel.ALLOWED_PLAN_ACTIONS)
+        plainBuffer.onTextDelta("Aaj Sunday hai.")
+        assertNull(plainBuffer.pendingActions)
+        assertTrue(plainBuffer.onDone())
+        assertNull(plainBuffer.pendingActions)
+
+        // Flow 2: Reminder ("Kal subah 8 baje ke liye reminder bana do.") -> consent required only after done
+        val reminderBuffer = com.example.jarvis.JarvisStreamEventBuffer(AssistantViewModel.ALLOWED_PLAN_ACTIONS)
+        reminderBuffer.onTextDelta("Kal subah 8 baje ka reminder set karne ke liye confirm karein.")
+        reminderBuffer.onPlan(
+            com.example.jarvis.JarvisServerEvent.Plan(
+                planId = "plan_rem_1",
+                steps = listOf(com.example.jarvis.PlannedStep(1, "create_reminder", "Proposed create reminder"))
+            )
+        )
+        reminderBuffer.onAction(
+            com.example.jarvis.JarvisServerEvent.Action(
+                actionId = "act_rem_1",
+                tool = "create_reminder",
+                args = mapOf("title" to "Kal subah 8 baje"),
+                riskLevel = "HIGH",
+                requiresConsent = true,
+                allowParallel = false
+            )
+        )
+        assertNull("Consent UI must not appear before Done", reminderBuffer.pendingActions)
+        assertTrue(reminderBuffer.onDone())
+        val reminderActions = reminderBuffer.pendingActions!!
+        assertEquals(1, reminderActions.size)
+        assertEquals("create_reminder", reminderActions[0].action)
+        assertEquals(com.example.certification.ActionState.PROPOSED, reminderActions[0].state)
+        assertNull(reminderActions[0].consentToken)
+        assertTrue(AssistantViewModel.validatePlanActions(reminderActions).first)
+
+        // Flow 3: SMS ("Mummy ko SMS bhejo: kal milte hain.") -> gated & bound with ConsentToken upon approval
+        val smsBuffer = com.example.jarvis.JarvisStreamEventBuffer(AssistantViewModel.ALLOWED_PLAN_ACTIONS)
+        smsBuffer.onTextDelta("Mummy ko SMS bhejne ke liye consent dein.")
+        smsBuffer.onAction(
+            com.example.jarvis.JarvisServerEvent.Action(
+                actionId = "act_sms_1",
+                tool = "send_sms",
+                args = mapOf("recipient" to "Mummy", "message" to "kal milte hain"),
+                riskLevel = "HIGH",
+                requiresConsent = true,
+                allowParallel = false
+            )
+        )
+        assertNull("SMS must not surface before Done", smsBuffer.pendingActions)
+        assertTrue(smsBuffer.onDone())
+        val smsActions = smsBuffer.pendingActions!!
+        assertEquals("send_sms", smsActions[0].action)
+        assertNull("SMS cannot execute without explicit ConsentToken", smsActions[0].consentToken)
+        assertTrue(AssistantViewModel.validatePlanActions(smsActions).first)
+        val consentToken = com.example.certification.ConsentToken.generate(
+            actionId = smsActions[0].id,
+            actionName = smsActions[0].action,
+            params = smsActions[0].editedParams
+        )
+        assertTrue(consentToken.verify(smsActions[0].id, "send_sms", smsActions[0].editedParams))
+
+        // Flow 4: Invalid token (HTTP 401 -> UNAUTHORIZED) -> error state, pendingActions stays null
+        val unauthBuffer = com.example.jarvis.JarvisStreamEventBuffer(AssistantViewModel.ALLOWED_PLAN_ACTIONS)
+        unauthBuffer.onError(com.example.jarvis.JarvisServerEvent.Error(code = "UNAUTHORIZED", message = "HTTP 401"))
+        assertTrue(unauthBuffer.isErrorState)
+        assertNull(unauthBuffer.pendingActions)
+        assertFalse(unauthBuffer.onDone())
+        assertNull(unauthBuffer.pendingActions)
+    }
 }
+
 
 
