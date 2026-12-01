@@ -47,7 +47,10 @@ function sseResponse(signal: AbortSignal, run: (send: (event: unknown) => void) 
       };
       try { await run(send); }
       catch (error) {
-        console.error("assistant_request_failed", error instanceof Error ? error.name : "unknown");
+        const errorName = error instanceof Error ? error.name : "unknown";
+        const rawMessage = error instanceof Error ? error.message : String(error);
+        const safeMessage = rawMessage.replace(/AIza[0-9A-Za-z_-]+/g, "[redacted]").slice(0, 300);
+        console.error("assistant_request_failed", errorName, safeMessage);
         send({ type: "error", code: "INTERNAL", message: "Assistant request failed" });
       }
       finally {
