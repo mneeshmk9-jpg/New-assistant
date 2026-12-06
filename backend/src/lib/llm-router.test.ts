@@ -54,5 +54,8 @@ describe("llm-router", () => {
     expect(callArg.config.systemInstruction).toContain(
       "Use the server-provided current date and time context (Asia/Kolkata)"
     );
+    expect(callArg.config.systemInstruction).toContain(
+      `Current epoch milliseconds: ${new Date("2026-12-03T06:45:00Z").getTime()}.`
+    );
   });
 });

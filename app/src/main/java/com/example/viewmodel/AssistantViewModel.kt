@@ -16,6 +16,7 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
+import com.example.reminder.ReminderScheduler
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import android.Manifest
@@ -1309,9 +1310,14 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                 }
 
+                val nowMillis = System.currentTimeMillis()
+                val currentDateTimeText = java.text.SimpleDateFormat("yyyy-MM-dd, EEEE, hh:mm a", java.util.Locale.ENGLISH)
+                    .apply { timeZone = java.util.TimeZone.getTimeZone("Asia/Kolkata") }
+                    .format(java.util.Date(nowMillis))
                 val systemPrompt = """
 You are ChatGPT (also known as Rohit AI), an advanced AI assistant. You speak English and Hindi (mix naturally as appropriate).
 You have a Memory system, a Smart Home controller, a Reminder planner, and app integrations.
+Current date/time (Asia/Kolkata): $currentDateTimeText. Current epoch milliseconds: $nowMillis.
 $continuousPromptHint
 $personaInstruction
 $modelInstruction
@@ -1327,7 +1333,7 @@ JSON Schema:
   "action": "Legacy support single action: one of: [update_device, create_reminder, open_app, web_search, save_memory, send_sms, none]",
   "action_params": {
      // For update_device: "device_id" (one of: 'living_room_light', 'bedroom_ac', 'front_door_lock', 'kitchen_geyser') and "state" (e.g. 'on', 'off', '21°C', 'locked', 'unlocked')
-     // For create_reminder: "title" (e.g. 'Go for running') and "category" (e.g. 'Shopping', 'Work', 'General')
+     // For create_reminder: "title" (e.g. 'Go for running'), "category" (e.g. 'Shopping', 'Work', 'General'), and optional "dueTimeMillis" (epoch milliseconds of the due time, computed from the current epoch milliseconds above, e.g. "10 minute baad" = now + 600000). Omit "dueTimeMillis" if no time is stated; never guess a time.
      // For open_app: "app_package" (one of: 'youtube', 'maps', 'gmail', 'chrome', 'settings')
      // For web_search: "query" (e.g. 'current cricket score')
      // For save_memory: "fact" (e.g. 'User likes spicy food')
@@ -2147,8 +2153,10 @@ $savedMemories
                 val title = params["title"]
                 val category = params["category"] ?: "General"
                 if (title != null) {
-                    repository.insertReminder(title, category)
-                    Log.d("RohitAI", "Created reminder: $title under $category")
+                    val dueTime = params["dueTimeMillis"]?.toLongOrNull()
+                    val id = repository.insertReminder(title, category, dueTime)
+                    val scheduled = ReminderScheduler.schedule(getApplication(), id, title, dueTime)
+                    Log.d("RohitAI", "Created reminder: $title under $category (scheduled=$scheduled)")
                 }
             }
             "open_app" -> {
@@ -2776,7 +2784,11 @@ $savedMemories
                 "create_reminder" -> {
                     val title = params["title"] ?: return Pair(false, "Reminder title missing")
                     val category = params["category"] ?: "General"
-                    repository.insertReminder(title, category)
+                    val dueTime = params["dueTimeMillis"]?.toLongOrNull()
+                    if (params.containsKey("dueTimeMillis") && dueTime == null) return Pair(false, "Reminder time is invalid")
+                    if (dueTime != null && dueTime <= System.currentTimeMillis()) return Pair(false, "Reminder time is already in the past")
+                    val id = repository.insertReminder(title, category, dueTime)
+                    ReminderScheduler.schedule(getApplication(), id, title, dueTime)
                     Pair(true, null)
                 }
                 "open_app" -> {

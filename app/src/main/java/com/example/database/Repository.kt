@@ -133,8 +133,9 @@ class AssistantRepository(private val db: AppDatabase) {
     // --- Reminders ---
     val allReminders: Flow<List<ReminderItem>> = reminderDao.getAllReminders()
 
-    suspend fun insertReminder(title: String, category: String = "General") = withContext(Dispatchers.IO) {
-        reminderDao.insertReminder(ReminderItem(title = title, category = category))
+    /** Persists a reminder and returns its row id. Scheduling the alarm is the caller's job, after consent. */
+    suspend fun insertReminder(title: String, category: String = "General", dueTimeMillis: Long? = null): Long = withContext(Dispatchers.IO) {
+        reminderDao.insertReminder(ReminderItem(title = title, category = category, dueTimeMillis = dueTimeMillis))
     }
 
     suspend fun updateReminder(reminder: ReminderItem) = withContext(Dispatchers.IO) {

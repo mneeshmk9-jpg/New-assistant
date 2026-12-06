@@ -106,7 +106,7 @@ interface ReminderDao {
     fun getAllReminders(): Flow<List<ReminderItem>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertReminder(reminder: ReminderItem)
+    suspend fun insertReminder(reminder: ReminderItem): Long
 
     @Update
     suspend fun updateReminder(reminder: ReminderItem)

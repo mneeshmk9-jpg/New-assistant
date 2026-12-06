@@ -19,7 +19,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         GoldenMission::class,
         MissionCertificationRecord::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -85,6 +85,13 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        // Adds a nullable due time to reminders. Existing rows keep NULL (no scheduled time); no data is dropped.
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `reminders` ADD COLUMN `dueTimeMillis` INTEGER")
+            }
+        }
+
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -99,7 +106,8 @@ abstract class AppDatabase : RoomDatabase() {
                     MIGRATION_4_5,
                     MIGRATION_5_6,
                     MIGRATION_1_6,
-                    MIGRATION_3_6
+                    MIGRATION_3_6,
+                    MIGRATION_6_7
                 )
                 .build()
                 INSTANCE = instance

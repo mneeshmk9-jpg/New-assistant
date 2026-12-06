@@ -51,7 +51,8 @@ data class ReminderItem(
     val title: String,
     val category: String = "General", // "General", "Shopping", "Work"
     val completed: Boolean = false,
-    val timestamp: Long = System.currentTimeMillis()
+    val timestamp: Long = System.currentTimeMillis(),
+    val dueTimeMillis: Long? = null // epoch millis when the reminder should fire; null = no time set
 )
 
 @Entity(tableName = "audit_logs")

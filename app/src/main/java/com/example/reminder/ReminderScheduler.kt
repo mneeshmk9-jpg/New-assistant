@@ -1,0 +1,102 @@
+package com.example.reminder
+
+import android.app.AlarmManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+
+/**
+ * Schedules reminder alarms. Called only after the reminder has been approved and persisted,
+ * so consent, policy and audit checks upstream are unchanged.
+ */
+object ReminderScheduler {
+    private const val TAG = "RohitReminder"
+    private const val CHANNEL_ID = "rohit_reminders"
+    const val EXTRA_REMINDER_ID = "reminder_id"
+    const val EXTRA_TITLE = "reminder_title"
+
+    /** Returns true only if an alarm was registered. Missing or past times are never scheduled. */
+    fun schedule(
+        context: Context,
+        reminderId: Long,
+        title: String,
+        dueTimeMillis: Long?,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (dueTimeMillis == null) return false
+        if (dueTimeMillis <= nowMillis) {
+            Log.w(TAG, "Reminder $reminderId is already past due; alarm not scheduled")
+            return false
+        }
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val intent = Intent(context, ReminderAlarmReceiver::class.java)
+            .putExtra(EXTRA_REMINDER_ID, reminderId)
+            .putExtra(EXTRA_TITLE, title)
+        val pendingIntent = PendingIntent.getBroadcast(
+            context,
+            reminderId.toInt(),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        // Exact alarms need the user's permission on Android 12+; fall back to a near-time alarm without it.
+        val canExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarmManager.canScheduleExactAlarms()
+        if (canExact) {
+            alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, dueTimeMillis, pendingIntent)
+        } else {
+            Log.w(TAG, "Exact alarm permission not granted; reminder $reminderId may fire slightly late")
+            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, dueTimeMillis, pendingIntent)
+        }
+        Log.d(TAG, "Scheduled reminder $reminderId at $dueTimeMillis (exact=$canExact)")
+        return true
+    }
+
+    fun showNotification(context: Context, reminderId: Long, title: String) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            Log.w(TAG, "Notification permission not granted; reminder $reminderId not shown")
+            return
+        }
+        ensureChannel(context)
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_popup_reminder)
+            .setContentTitle("Rohit reminder")
+            .setContentText(title)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .build()
+        try {
+            NotificationManagerCompat.from(context).notify(reminderId.toInt(), notification)
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Notification blocked for reminder $reminderId", e)
+        }
+    }
+
+    private fun ensureChannel(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (manager.getNotificationChannel(CHANNEL_ID) == null) {
+            manager.createNotificationChannel(
+                NotificationChannel(CHANNEL_ID, "Reminders", NotificationManager.IMPORTANCE_HIGH)
+            )
+        }
+    }
+}
+
+/** Fires when a reminder alarm is due and shows its notification. */
+class ReminderAlarmReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val reminderId = intent.getLongExtra(ReminderScheduler.EXTRA_REMINDER_ID, -1L)
+        val title = intent.getStringExtra(ReminderScheduler.EXTRA_TITLE) ?: "Reminder"
+        ReminderScheduler.showNotification(context, reminderId, title)
+    }
+}

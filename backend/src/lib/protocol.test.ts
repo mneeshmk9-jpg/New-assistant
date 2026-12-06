@@ -42,8 +42,11 @@ describe("server proposal boundary", () => {
     expect(out.actions).toEqual([{ tool: "create_reminder", args: { title: "Call" } }]);
   });
 
-  it("rejects unknown arguments but allows optional category", () => {
+  it("rejects unknown arguments but allows optional category and valid dueTimeMillis", () => {
     expect(filterProposedActions([{ tool: "create_reminder", args: { title: "A", category: "Work" } }])).toHaveLength(1);
+    expect(filterProposedActions([{ tool: "create_reminder", args: { title: "A", dueTimeMillis: "1796540000000" } }])).toHaveLength(1);
+    expect(filterProposedActions([{ tool: "create_reminder", args: { title: "A", dueTimeMillis: "not-a-number" } }])).toEqual([]);
+    expect(filterProposedActions([{ tool: "create_reminder", args: { title: "A", dueTimeMillis: "-100" } }])).toEqual([]);
     expect(filterProposedActions([{ tool: "create_reminder", args: { title: "A", extra: "x" } }])).toEqual([]);
     expect(filterProposedActions([{ tool: "open_app", args: { app_package: "a.b", app_name: "x" } }])).toEqual([]);
   });

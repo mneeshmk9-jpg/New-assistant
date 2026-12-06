@@ -54,7 +54,7 @@ export type AssistantOutput = z.infer<typeof AssistantOutputSchema>;
 const TOOL_ARGS: Record<(typeof ALLOWED_TOOLS)[number], { required: string[]; optional: string[] }> = {
   send_sms: { required: ["recipient", "message"], optional: [] },
   update_device: { required: ["device_id", "state"], optional: [] },
-  create_reminder: { required: ["title"], optional: ["category"] },
+  create_reminder: { required: ["title"], optional: ["category", "dueTimeMillis"] },
   open_app: { required: ["app_package"], optional: [] },
   save_memory: { required: ["fact"], optional: [] }
 };
@@ -70,6 +70,10 @@ export function filterProposedActions(actions: AssistantOutput["actions"]) {
     // Exact per-tool schema: unknown arguments are rejected, not ignored.
     if (entries.some(([key]) => !spec.required.includes(key) && !spec.optional.includes(key))) return [];
     if (spec.required.some((key) => !action.args[key]?.trim())) return [];
+    if (action.tool === "create_reminder" && action.args.dueTimeMillis !== undefined) {
+      const due = action.args.dueTimeMillis;
+      if (!/^\d{10,15}$/.test(due) || !Number.isSafeInteger(Number(due)) || Number(due) <= 0) return [];
+    }
     return [{ tool: action.tool, args: action.args }];
   });
 }
