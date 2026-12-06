@@ -231,6 +231,14 @@ class ExampleUnitTest {
 
         assertEquals(3, com.example.database.AppDatabase.MIGRATION_3_6.startVersion)
         assertEquals(6, com.example.database.AppDatabase.MIGRATION_3_6.endVersion)
+
+        assertEquals(6, com.example.database.AppDatabase.MIGRATION_6_7.startVersion)
+        assertEquals(7, com.example.database.AppDatabase.MIGRATION_6_7.endVersion)
+
+        val undatedReminder = com.example.database.ReminderItem(title = "Buy milk")
+        assertNull(undatedReminder.dueTimeMillis)
+        val timedReminder = com.example.database.ReminderItem(title = "Call Mom", dueTimeMillis = 1796540000000L)
+        assertEquals(1796540000000L, timedReminder.dueTimeMillis)
     }
 
     @Test
