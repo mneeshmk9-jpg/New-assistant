@@ -1333,7 +1333,7 @@ JSON Schema:
   "action": "Legacy support single action: one of: [update_device, create_reminder, open_app, web_search, save_memory, send_sms, none]",
   "action_params": {
      // For update_device: "device_id" (one of: 'living_room_light', 'bedroom_ac', 'front_door_lock', 'kitchen_geyser') and "state" (e.g. 'on', 'off', '21°C', 'locked', 'unlocked')
-     // For create_reminder: "title" (e.g. 'Go for running'), "category" (e.g. 'Shopping', 'Work', 'General'), and optional "dueTimeMillis" (epoch milliseconds of the due time, computed from the current epoch milliseconds above, e.g. "10 minute baad" = now + 600000). Omit "dueTimeMillis" if no time is stated; never guess a time.
+     // For create_reminder: "title" (e.g. 'Go for running'), "category" (e.g. 'Shopping', 'Work', 'General'). For a relative time like "5 minute baad" set "delayMinutes" to the number of minutes as a string, e.g. "5" (do NOT compute epoch yourself). For an absolute time like "kal subah 8 baje" set "dueTimeMillis" as epoch milliseconds in Asia/Kolkata. Omit both if no time is stated; never guess a time. All action_params values must be JSON strings in quotes.
      // For open_app: "app_package" (one of: 'youtube', 'maps', 'gmail', 'chrome', 'settings')
      // For web_search: "query" (e.g. 'current cricket score')
      // For save_memory: "fact" (e.g. 'User likes spicy food')
@@ -2153,7 +2153,7 @@ $savedMemories
                 val title = params["title"]
                 val category = params["category"] ?: "General"
                 if (title != null) {
-                    val dueTime = params["dueTimeMillis"]?.toLongOrNull()
+                    val dueTime = ReminderScheduler.resolveDueTime(params)
                     val id = repository.insertReminder(title, category, dueTime)
                     val scheduled = ReminderScheduler.schedule(getApplication(), id, title, dueTime)
                     Log.d("RohitAI", "Created reminder: $title under $category (scheduled=$scheduled)")
@@ -2784,8 +2784,9 @@ $savedMemories
                 "create_reminder" -> {
                     val title = params["title"] ?: return Pair(false, "Reminder title missing")
                     val category = params["category"] ?: "General"
-                    val dueTime = params["dueTimeMillis"]?.toLongOrNull()
-                    if (params.containsKey("dueTimeMillis") && dueTime == null) return Pair(false, "Reminder time is invalid")
+                    android.util.Log.d("RohitReminder", "Planned create_reminder params keys=${params.keys} delay=${params["delayMinutes"]} due=${params["dueTimeMillis"]}")
+                    if (params.containsKey("dueTimeMillis") && params["dueTimeMillis"]?.toLongOrNull() == null) return Pair(false, "Reminder time is invalid")
+                    val dueTime = ReminderScheduler.resolveDueTime(params)
                     if (dueTime != null && dueTime <= System.currentTimeMillis()) return Pair(false, "Reminder time is already in the past")
                     val id = repository.insertReminder(title, category, dueTime)
                     ReminderScheduler.schedule(getApplication(), id, title, dueTime)

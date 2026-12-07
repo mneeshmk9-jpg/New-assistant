@@ -23,6 +23,17 @@ object ReminderScheduler {
     const val EXTRA_REMINDER_ID = "reminder_id"
     const val EXTRA_TITLE = "reminder_title"
 
+    /**
+     * Resolves the due time from model-provided params. Prefers an absolute "dueTimeMillis";
+     * otherwise computes now + "delayMinutes" on-device, so the LLM never has to do epoch arithmetic.
+     */
+    fun resolveDueTime(params: Map<String, String>, nowMillis: Long = System.currentTimeMillis()): Long? {
+        params["dueTimeMillis"]?.trim()?.toLongOrNull()?.let { return it }
+        val minutes = params["delayMinutes"]?.trim()?.toLongOrNull() ?: return null
+        if (minutes <= 0L) return null
+        return nowMillis + minutes * 60_000L
+    }
+
     /** Returns true only if an alarm was registered. Missing or past times are never scheduled. */
     fun schedule(
         context: Context,
