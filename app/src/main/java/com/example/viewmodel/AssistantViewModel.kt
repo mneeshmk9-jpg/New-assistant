@@ -756,7 +756,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 repository.insertOrUpdateSession(
                     ChatSession(
                         id = "default",
-                        title = "Welcome to ChatGPT",
+                        title = "Welcome to Vani",
                         createdAt = System.currentTimeMillis(),
                         updatedAt = System.currentTimeMillis(),
                         isPinned = false,
@@ -1287,7 +1287,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     "writer" -> "\nPERSONA: Creative Writer & Storyteller. Craft vivid, poetic, and engaging narratives with rich prose.\n"
                     "tutor" -> "\nPERSONA: Socratic STEM Tutor. Guide with patient explanations, clear analogies, and step-by-step logic.\n"
                     "consultant" -> "\nPERSONA: Business Strategist. Provide structured executive frameworks, SWOT analysis, and actionable steps.\n"
-                    else -> "\nPERSONA: ChatGPT - helpful, brilliant, articulate, and versatile assistant.\n"
+                    else -> "\nPERSONA: Vani - helpful, brilliant, articulate, and versatile assistant.\n"
                 }
 
                 val modelInstruction = when (currentMdl) {
@@ -1315,7 +1315,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     .apply { timeZone = java.util.TimeZone.getTimeZone("Asia/Kolkata") }
                     .format(java.util.Date(nowMillis))
                 val systemPrompt = """
-You are ChatGPT (also known as Rohit AI), an advanced AI assistant. You speak English and Hindi (mix naturally as appropriate).
+You are Vani, an advanced AI assistant. You speak English and Hindi (mix naturally as appropriate).
 You have a Memory system, a Smart Home controller, a Reminder planner, and app integrations.
 Current date/time (Asia/Kolkata): $currentDateTimeText. Current epoch milliseconds: $nowMillis.
 $continuousPromptHint

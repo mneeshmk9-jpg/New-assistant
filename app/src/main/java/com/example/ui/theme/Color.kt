@@ -12,8 +12,9 @@ val Pink40 = Color(0xFF7D5260)
 
 // ChatGPT Modern Palette
 val ChatGptEmerald = Color(0xFF10A37F)
-val ChatGptDarkBg = Color(0xFF171717)
-val ChatGptSurface = Color(0xFF212121)
+// Near-black OLED background: saves battery and is easier on the eyes at night.
+val ChatGptDarkBg = Color(0xFF090A0F)
+val ChatGptSurface = Color(0xFF12141B)
 val ChatGptCard = Color(0xFF2F2F2F)
 val ChatGptInputBg = Color(0xFF2F2F2F)
 val ChatGptBorder = Color(0x2EFFFFFF)

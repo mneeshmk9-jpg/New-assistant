@@ -72,7 +72,7 @@ fun ChatGptBottomInputBar(
                     onValueChange = onQueryChanged,
                     placeholder = {
                         Text(
-                            text = if (isWebSearchActive) "Search web or ask anything..." else "Message ChatGPT...",
+                            text = if (isWebSearchActive) "Search web or ask anything..." else "Message Vani...",
                             fontSize = 14.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -152,7 +152,7 @@ fun ChatGptBottomInputBar(
 
         // ChatGPT disclaimer footer note
         Text(
-            text = "ChatGPT can make mistakes. Check important info.",
+            text = "Vani can make mistakes. Check important info.",
             fontSize = 11.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
             textAlign = TextAlign.Center,

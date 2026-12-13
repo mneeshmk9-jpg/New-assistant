@@ -503,9 +503,9 @@ fun DrawerSessionItem(
                         }
                     )
                     DropdownMenuItem(
-                        text = { Text("Delete chat", color = Color.Red) },
+                        text = { Text("Delete chat", color = MaterialTheme.colorScheme.error) },
                         leadingIcon = {
-                            Icon(Icons.Default.Delete, contentDescription = null, tint = Color.Red, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
                         },
                         onClick = {
                             onDelete()
