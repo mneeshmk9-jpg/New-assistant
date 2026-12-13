@@ -23,6 +23,36 @@ object ReminderScheduler {
     const val EXTRA_REMINDER_ID = "reminder_id"
     const val EXTRA_TITLE = "reminder_title"
 
+    /** True when exact alarms can be scheduled. Always true below Android 12. */
+    fun canScheduleExact(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        return alarmManager.canScheduleExactAlarms()
+    }
+
+    /** True when the app may show notifications. Always true below Android 13. */
+    fun hasNotificationPermission(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        return ContextCompat.checkSelfPermission(
+            context, android.Manifest.permission.POST_NOTIFICATIONS
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    }
+
+    /** Cancels the pending alarm for a reminder, so a deleted reminder cannot still fire. */
+    fun cancel(context: Context, reminderId: Long) {
+        val intent = Intent(context, ReminderAlarmReceiver::class.java)
+        val pendingIntent = PendingIntent.getBroadcast(
+            context,
+            reminderId.toInt(),
+            intent,
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+        ) ?: return
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        alarmManager.cancel(pendingIntent)
+        pendingIntent.cancel()
+        Log.d(TAG, "Cancelled alarm for reminder $reminderId")
+    }
+
     /**
      * Resolves the due time from model-provided params. Prefers an absolute "dueTimeMillis";
      * otherwise computes now + "delayMinutes" on-device, so the LLM never has to do epoch arithmetic.

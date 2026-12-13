@@ -202,6 +202,52 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun RohitAssistantApp(viewModel: AssistantViewModel = viewModel()) {
     val context = LocalContext.current
+
+    // Reminders need notification permission (Android 13+) to show anything, and exact alarms
+    // (Android 12+) to fire on time. Ask for notifications once. Android has no runtime dialog
+    // for exact alarms, so open its settings page at most twice without colliding with the runtime dialog.
+    val exactAlarmSettingsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+        onResult = { }
+    )
+    fun maybePromptExactAlarm() {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            val prefs = context.getSharedPreferences("reminder_prefs", android.content.Context.MODE_PRIVATE)
+            val exactPrompts = prefs.getInt("exact_alarm_prompts", 0)
+            if (!com.example.reminder.ReminderScheduler.canScheduleExact(context) && exactPrompts < 2) {
+                prefs.edit().putInt("exact_alarm_prompts", exactPrompts + 1).apply()
+                exactAlarmSettingsLauncher.launch(
+                    android.content.Intent(
+                        android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                        android.net.Uri.parse("package:${context.packageName}")
+                    )
+                )
+            }
+        }
+    }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+        onResult = { granted ->
+            if (!granted) {
+                Toast.makeText(context, "Reminder notifications are off. Turn them on in Settings.", Toast.LENGTH_LONG).show()
+            }
+            maybePromptExactAlarm()
+        }
+    )
+    LaunchedEffect(Unit) {
+        val prefs = context.getSharedPreferences("reminder_prefs", android.content.Context.MODE_PRIVATE)
+        // Ask for notifications only once. After repeated denials Android stops showing the dialog itself.
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+            !com.example.reminder.ReminderScheduler.hasNotificationPermission(context) &&
+            !prefs.getBoolean("notification_prompted", false)
+        ) {
+            prefs.edit().putBoolean("notification_prompted", true).apply()
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            maybePromptExactAlarm()
+        }
+    }
+
     var hasMicPermission by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(

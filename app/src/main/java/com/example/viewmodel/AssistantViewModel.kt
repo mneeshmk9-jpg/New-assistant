@@ -2659,6 +2659,7 @@ $savedMemories
                     val remindersList = reminders.value
                     val createdReminder = remindersList.find { it.title.equals(title, ignoreCase = true) }
                     if (createdReminder != null) {
+                        ReminderScheduler.cancel(getApplication(), createdReminder.id.toLong())
                         repository.deleteReminder(createdReminder.id)
                         true
                     } else {
@@ -3018,6 +3019,8 @@ $savedMemories
     }
 
     fun deleteReminderDirectly(id: Int) {
+        // Cancel the alarm first so a deleted reminder never notifies.
+        ReminderScheduler.cancel(getApplication(), id.toLong())
         viewModelScope.launch {
             repository.deleteReminder(id)
         }
