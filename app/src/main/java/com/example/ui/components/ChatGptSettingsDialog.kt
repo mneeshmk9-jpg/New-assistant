@@ -275,20 +275,20 @@ fun ChatGptSettingsDialog(
                     }
                 }
 
-                // Jarvis Backend Integration
+                // Vani Backend Integration
                 Spacer(modifier = Modifier.height(20.dp))
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                 Spacer(modifier = Modifier.height(12.dp))
 
                 Text(
-                    text = "Jarvis Backend Integration",
+                    text = "Vani Backend Integration",
                     fontWeight = FontWeight.Bold,
                     fontSize = 14.sp,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = if (hasJarvisToken) "Status: ✅ Bearer token encrypted in Hardware Keystore (AES-GCM). Using SSE stream." else "Status: ⚠️ No Jarvis token. Falling back to direct GeminiApi.",
+                    text = if (hasJarvisToken) "Status: ✅ Bearer token encrypted in Hardware Keystore (AES-GCM). Using SSE stream." else "Status: ⚠️ No Vani token. Falling back to direct GeminiApi.",
                     fontSize = 11.sp,
                     color = if (hasJarvisToken) ChatGptEmerald else MaterialTheme.colorScheme.onSurfaceVariant
                 )

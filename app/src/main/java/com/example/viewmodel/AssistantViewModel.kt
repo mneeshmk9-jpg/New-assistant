@@ -139,25 +139,25 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     val tokenManager by lazy { com.example.jarvis.SecureTokenManager(getApplication()) }
-    val jarvisSseClient by lazy { com.example.jarvis.JarvisSseClient(tokenManager) }
+    val jarvisSseClient by lazy { com.example.jarvis.VaniSseClient(tokenManager) }
 
-    private val _hasJarvisToken = MutableStateFlow(false)
-    val hasJarvisToken: StateFlow<Boolean> = _hasJarvisToken.asStateFlow()
+    private val _hasVaniToken = MutableStateFlow(false)
+    val hasVaniToken: StateFlow<Boolean> = _hasVaniToken.asStateFlow()
 
-    fun saveJarvisToken(token: String, onComplete: ((Boolean) -> Unit)? = null) {
+    fun saveVaniToken(token: String, onComplete: ((Boolean) -> Unit)? = null) {
         viewModelScope.launch {
             val success = tokenManager.saveToken(token)
             if (success) {
-                _hasJarvisToken.value = true
+                _hasVaniToken.value = true
             }
             onComplete?.invoke(success)
         }
     }
 
-    fun clearJarvisToken(onComplete: (() -> Unit)? = null) {
+    fun clearVaniToken(onComplete: (() -> Unit)? = null) {
         viewModelScope.launch {
             tokenManager.clearToken()
-            _hasJarvisToken.value = false
+            _hasVaniToken.value = false
             onComplete?.invoke()
         }
     }
@@ -746,7 +746,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
 
         // Initialize defaults and system layers
         viewModelScope.launch {
-            repository.renameVaniToRohitInDb()
+            // repository.renameVaniToRohitInDb() // disabled: it rewrote stored chat text on every start
             repository.initializeDefaultDevicesIfEmpty()
             repository.initializeDefaultPoliciesIfEmpty()
             repository.initializeDefaultGoldenMissionsIfEmpty()
@@ -868,7 +868,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     private fun handleUtteranceFinished(utteranceId: String?) {
-        if (utteranceId != null && (utteranceId.startsWith("StreamSpeech_") || utteranceId.startsWith("JarvisStreamSpeech_"))) {
+        if (utteranceId != null && (utteranceId.startsWith("StreamSpeech_") || utteranceId.startsWith("VaniStreamSpeech_"))) {
             activeUtterances.remove(utteranceId)
             if (activeUtterances.isEmpty() && streamFinished) {
                 _isSpeaking.value = false
@@ -1234,9 +1234,9 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 return@launch
             }
 
-            // Route to Jarvis Backend if Secure Device Token is provisioned
+            // Route to Vani Backend if Secure Device Token is provisioned
             if (tokenManager.hasToken()) {
-                processUserQueryWithJarvis(query, isTemp, currentSess, currentMdl)
+                processUserQueryWithVani(query, isTemp, currentSess, currentMdl)
                 return@launch
             }
 
@@ -1641,7 +1641,7 @@ $savedMemories
                             setPendingActions(proposed)
                             
                             val confidenceText = if (_simulatedConfidence.value < 80) {
-                                "\n\n⚠️ **LOW CONFIDENCE WARNING (${_simulatedConfidence.value}%):** Rohit AI detected low-confidence/ambiguous intent. Please verify the proposed steps below."
+                                "\n\n⚠️ **LOW CONFIDENCE WARNING (${_simulatedConfidence.value}%):** Vani AI detected low-confidence/ambiguous intent. Please verify the proposed steps below."
                             } else ""
                             
                             repository.updateMessage(
@@ -1765,7 +1765,7 @@ $savedMemories
         }
     }
 
-    private suspend fun processUserQueryWithJarvis(
+    private suspend fun processUserQueryWithVani(
         query: String,
         isTemp: Boolean,
         currentSess: String,
@@ -1781,7 +1781,7 @@ $savedMemories
                 text = "...",
                 isToolCall = false,
                 sessionId = "temp",
-                modelUsed = "Jarvis"
+                modelUsed = "Vani"
             )
             _temporaryMessages.value = _temporaryMessages.value + placeholder
         } else {
@@ -1791,7 +1791,7 @@ $savedMemories
                     text = "...",
                     isToolCall = false,
                     sessionId = currentSess,
-                    modelUsed = "Jarvis"
+                    modelUsed = "Vani"
                 )
             )
         }
@@ -1802,9 +1802,9 @@ $savedMemories
         activeUtterances.clear()
         streamFinished = false
 
-        // Invariant: Actions and plans are BUFFERED in memory via JarvisStreamEventBuffer until JarvisServerEvent.Done is received.
+        // Invariant: Actions and plans are BUFFERED in memory via VaniStreamEventBuffer until VaniServerEvent.Done is received.
         // Zero action execution, zero consent UI, and zero state machine mutation before Done.
-        val streamBuffer = com.example.jarvis.JarvisStreamEventBuffer(ALLOWED_PLAN_ACTIONS)
+        val streamBuffer = com.example.jarvis.VaniStreamEventBuffer(ALLOWED_PLAN_ACTIONS)
         var streamEncounteredError = false
 
         try {
@@ -1823,20 +1823,20 @@ $savedMemories
                     } else {
                         "user"
                     }
-                    com.example.jarvis.JarvisHistoryTurn(
+                    com.example.jarvis.VaniHistoryTurn(
                         role = normalizedRole,
                         text = it.text.trim().take(1500)
                     )
                 }
 
-            val request = com.example.jarvis.JarvisAssistantRequest(
+            val request = com.example.jarvis.VaniAssistantRequest(
                 text = query.trim().take(4000),
                 history = conversationHistory
             )
 
             jarvisSseClient.streamAssistant(request).collect { event ->
                 when (event) {
-                    is com.example.jarvis.JarvisServerEvent.TextDelta -> {
+                    is com.example.jarvis.VaniServerEvent.TextDelta -> {
                         streamBuffer.onTextDelta(event.delta)
                         fullTextBuilder.append(event.delta)
                         val currentText = fullTextBuilder.toString()
@@ -1852,7 +1852,7 @@ $savedMemories
                                     text = currentText,
                                     isToolCall = false,
                                     sessionId = currentSess,
-                                    modelUsed = "Jarvis"
+                                    modelUsed = "Vani"
                                 )
                             )
                         }
@@ -1862,20 +1862,20 @@ $savedMemories
                         processedSpeakLength = nextLength
                         for (sentence in newSentences) {
                             utteranceCount++
-                            speakAccumulating(sentence, "JarvisStreamSpeech_$utteranceCount")
+                            speakAccumulating(sentence, "VaniStreamSpeech_$utteranceCount")
                         }
                     }
 
-                    is com.example.jarvis.JarvisServerEvent.Plan -> {
+                    is com.example.jarvis.VaniServerEvent.Plan -> {
                         streamBuffer.onPlan(event)
-                        Log.d("RohitAI", "Jarvis SSE Plan buffered: ${event.planId} with ${event.steps.size} steps")
+                        Log.d("RohitAI", "Vani SSE Plan buffered: ${event.planId} with ${event.steps.size} steps")
                     }
 
-                    is com.example.jarvis.JarvisServerEvent.Action -> {
+                    is com.example.jarvis.VaniServerEvent.Action -> {
                         streamBuffer.onAction(event)
                     }
 
-                    is com.example.jarvis.JarvisServerEvent.Error -> {
+                    is com.example.jarvis.VaniServerEvent.Error -> {
                         streamEncounteredError = true
                         streamBuffer.onError(event)
                         _pendingActions.value = null
@@ -1895,19 +1895,19 @@ $savedMemories
 
                         if (!handledOffline) {
                             val errorText = when (event.code) {
-                                "UNAUTHORIZED" -> "⚠️ **Unauthorized (401):** Device Bearer token is invalid or missing. Please check your Jarvis token in Settings."
-                                "BAD_REQUEST" -> "⚠️ **Bad Request (400):** Invalid request parameters sent to Jarvis backend."
+                                "UNAUTHORIZED" -> "⚠️ **Unauthorized (401):** Device Bearer token is invalid or missing. Please check your Vani token in Settings."
+                                "BAD_REQUEST" -> "⚠️ **Bad Request (400):** Invalid request parameters sent to Vani backend."
                                 "FORBIDDEN" -> "⚠️ **Forbidden (403):** Device token lacks required permissions."
-                                "RATE_LIMITED" -> "⚠️ **Rate Limited (429):** Too many requests to Jarvis backend. Please wait a moment."
-                                "UPSTREAM_TIMEOUT" -> "⚠️ **Upstream Timeout:** Jarvis backend timed out awaiting upstream processing."
-                                "UPSTREAM_ERROR" -> "⚠️ **Upstream Error:** Jarvis server encountered an upstream failure. ${event.message ?: ""}".trim()
+                                "RATE_LIMITED" -> "⚠️ **Rate Limited (429):** Too many requests to Vani backend. Please wait a moment."
+                                "UPSTREAM_TIMEOUT" -> "⚠️ **Upstream Timeout:** Vani backend timed out awaiting upstream processing."
+                                "UPSTREAM_ERROR" -> "⚠️ **Upstream Error:** Vani server encountered an upstream failure. ${event.message ?: ""}".trim()
                                 "SENSITIVE_UNAVAILABLE" -> "⚠️ **Sensitive Unavailable:** Request marked sensitive but upstream provider is unavailable."
                                 "CONTENT_BLOCKED" -> "⚠️ **Content Blocked:** Request or response blocked by safety filters."
                                 "INVALID_TOOL_CALL" -> "⚠️ **Invalid Tool Call:** Upstream model generated a malformed or unauthorized tool call."
-                                "INTERNAL" -> "⚠️ **Internal Error (500):** Jarvis server internal error."
-                                "NETWORK_ERROR" -> "⚠️ **Network Error:** Unable to connect to Jarvis server. Please check your network connection."
+                                "INTERNAL" -> "⚠️ **Internal Error (500):** Vani server internal error."
+                                "NETWORK_ERROR" -> "⚠️ **Network Error:** Unable to connect to Vani server. Please check your network connection."
                                 "SECURITY_VIOLATION" -> "⚠️ **Security Violation:** Transport security rejected (non-HTTPS)."
-                                else -> "⚠️ **Error (${event.code}):** ${event.message ?: "An error occurred with Jarvis backend."}"
+                                else -> "⚠️ **Error (${event.code}):** ${event.message ?: "An error occurred with Vani backend."}"
                             }
                             if (isTemp) {
                                 _temporaryMessages.value = _temporaryMessages.value.map {
@@ -1921,7 +1921,7 @@ $savedMemories
                                         text = errorText,
                                         isToolCall = false,
                                         sessionId = currentSess,
-                                        modelUsed = "Jarvis"
+                                        modelUsed = "Vani"
                                     )
                                 )
                             }
@@ -1930,7 +1930,7 @@ $savedMemories
                         }
                     }
 
-                    is com.example.jarvis.JarvisServerEvent.Done -> {
+                    is com.example.jarvis.VaniServerEvent.Done -> {
                         streamFinished = true
                         val completedSuccessfully = streamBuffer.onDone()
                         if (!streamEncounteredError) {
@@ -1939,7 +1939,7 @@ $savedMemories
                                 val remaining = fullText.substring(processedSpeakLength).trim()
                                 if (remaining.isNotEmpty()) {
                                     utteranceCount++
-                                    speakAccumulating(remaining, "JarvisStreamSpeech_$utteranceCount")
+                                    speakAccumulating(remaining, "VaniStreamSpeech_$utteranceCount")
                                 }
                             }
 
@@ -1959,7 +1959,7 @@ $savedMemories
                                             text = fullText + "\n\n" + rejectNotice,
                                             isToolCall = false,
                                             sessionId = currentSess,
-                                            modelUsed = "Jarvis"
+                                            modelUsed = "Vani"
                                         )
                                     )
                                 }
@@ -1980,9 +1980,9 @@ $savedMemories
                 }
             }
         } catch (e: Exception) {
-            Log.e("RohitAI", "Jarvis assistant stream failed: ${e.javaClass.simpleName}")
+            Log.e("RohitAI", "Vani assistant stream failed: ${e.javaClass.simpleName}")
             streamEncounteredError = true
-            streamBuffer.onError(com.example.jarvis.JarvisServerEvent.Error(code = "NETWORK_ERROR", message = e.message))
+            streamBuffer.onError(com.example.jarvis.VaniServerEvent.Error(code = "NETWORK_ERROR", message = e.message))
             _pendingActions.value = null
             savePendingActionsToPrefs(null)
 
@@ -1999,7 +1999,7 @@ $savedMemories
             }
 
             if (!handledOffline) {
-                val failMsg = "⚠️ **Connection Failure:** ${e.localizedMessage ?: "Failed to communicate with Jarvis backend"}"
+                val failMsg = "⚠️ **Connection Failure:** ${e.localizedMessage ?: "Failed to communicate with Vani backend"}"
                 if (isTemp) {
                     _temporaryMessages.value = _temporaryMessages.value.map {
                         if (it.id == assistantMsgId.toInt()) it.copy(text = failMsg) else it
@@ -2012,11 +2012,11 @@ $savedMemories
                             text = failMsg,
                             isToolCall = false,
                             sessionId = currentSess,
-                            modelUsed = "Jarvis"
+                            modelUsed = "Vani"
                         )
                     )
                 }
-                speak("Failed to communicate with Jarvis backend")
+                speak("Failed to communicate with Vani backend")
             }
         } finally {
             _isThinking.value = false
@@ -2210,7 +2210,7 @@ $savedMemories
                     text = response.reply,
                     isToolCall = true,
                     sessionId = _currentSessionId.value,
-                    modelUsed = "Jarvis"
+                    modelUsed = "Vani"
                 )
             ).toInt()
             executeAgentWorkflow(confirmedList, response, targetMsgId)
@@ -2316,7 +2316,7 @@ $savedMemories
                     hasFailure = true
                     updateStepStatus(step.id, StepStatus.FAILED, "Cryptographic Consent Verification Failed")
                     resultsSummary.append("\n• ❌ ${step.description.replace("...", "")} blocked: Consent token mismatch or tampered payload.")
-                    resultsSummary.append("\n  ↳ **Explainability Reason**: Vishal AI Cryptographic Consent Engine detected unverified or modified payload for high-risk action '${pAction.action}'. Execution halted.")
+                    resultsSummary.append("\n  ↳ **Explainability Reason**: Vani AI Cryptographic Consent Engine detected unverified or modified payload for high-risk action '${pAction.action}'. Execution halted.")
                     
                     val masked = maskSensitiveParams(step.action, pAction.editedParams)
                     val logTime = System.currentTimeMillis()
@@ -2366,7 +2366,7 @@ $savedMemories
                 hasFailure = true
                 updateStepStatus(step.id, StepStatus.FAILED, "Permission Denied: $failedPermissionName")
                 resultsSummary.append("\n• ❌ ${step.description.replace("...", "")} blocked by Permission Engine (Missing $failedPermissionName).")
-                resultsSummary.append("\n  ↳ **Explainability Reason**: Vishal AI Security sandbox requires dynamic authorization for `$failedPermissionName` (Level: SYSTEM). To run this tool, please grant `$failedPermissionName` in the Governance Panel.")
+                resultsSummary.append("\n  ↳ **Explainability Reason**: Vani AI Security sandbox requires dynamic authorization for `$failedPermissionName` (Level: SYSTEM). To run this tool, please grant `$failedPermissionName` in the Governance Panel.")
                 
                 val masked = maskSensitiveParams(step.action, pAction.editedParams)
                 val logTime = System.currentTimeMillis()

@@ -4,7 +4,7 @@ import com.example.viewmodel.ProposedAction
 import com.example.viewmodel.RiskLevel
 
 /**
- * Encapsulates the zero-trust streaming state machine for Jarvis assistant events.
+ * Encapsulates the zero-trust streaming state machine for Vani assistant events.
  *
  * Invariant guarantees:
  * 1. Proposed actions and planned steps are strictly buffered in memory during streaming.
@@ -12,8 +12,8 @@ import com.example.viewmodel.RiskLevel
  * 3. Any error event or exception immediately wipes all buffers and leaves [pendingActions] null.
  * 4. Pre-consent gate validation runs on buffered actions upon [onDone].
  */
-class JarvisStreamEventBuffer(
-    private val allowedTools: Set<String> = JarvisSseClient.ALLOWED_TOOLS
+class VaniStreamEventBuffer(
+    private val allowedTools: Set<String> = VaniSseClient.ALLOWED_TOOLS
 ) {
     private val _bufferedActions = mutableListOf<ProposedAction>()
     val bufferedActions: List<ProposedAction> get() = _bufferedActions
@@ -37,13 +37,13 @@ class JarvisStreamEventBuffer(
         // Text streaming does not affect action buffer
     }
 
-    fun onPlan(plan: JarvisServerEvent.Plan) {
+    fun onPlan(plan: VaniServerEvent.Plan) {
         if (isErrorState) return
         _bufferedPlanSteps.clear()
         _bufferedPlanSteps.addAll(plan.steps)
     }
 
-    fun onAction(actionEvent: JarvisServerEvent.Action) {
+    fun onAction(actionEvent: VaniServerEvent.Action) {
         if (isErrorState) return
         val desc = when (actionEvent.tool) {
             "send_sms" -> "Send SMS to ${actionEvent.args["recipient"] ?: "someone"}"
@@ -73,7 +73,7 @@ class JarvisStreamEventBuffer(
         )
     }
 
-    fun onError(error: JarvisServerEvent.Error) {
+    fun onError(error: VaniServerEvent.Error) {
         isErrorState = true
         _bufferedActions.clear()
         _bufferedPlanSteps.clear()
@@ -106,3 +106,5 @@ class JarvisStreamEventBuffer(
         return true
     }
 }
+
+typealias JarvisStreamEventBuffer = VaniStreamEventBuffer

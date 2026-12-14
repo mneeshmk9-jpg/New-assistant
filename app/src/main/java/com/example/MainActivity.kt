@@ -181,7 +181,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             MyApplicationTheme {
-                RohitAssistantApp()
+                VaniAssistantApp()
             }
         }
     }
@@ -193,14 +193,14 @@ class MainActivity : ComponentActivity() {
             val viewModel = androidx.lifecycle.ViewModelProvider(this).get(com.example.viewmodel.AssistantViewModel::class.java)
             viewModel.syncPermissionsWithSystem()
         } catch (e: Exception) {
-            android.util.Log.e("RohitAI", "Failed to sync permissions onResume", e)
+            android.util.Log.e("VaniAI", "Failed to sync permissions onResume", e)
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun RohitAssistantApp(viewModel: AssistantViewModel = viewModel()) {
+fun VaniAssistantApp(viewModel: AssistantViewModel = viewModel()) {
     val context = LocalContext.current
 
     // Reminders need notification permission (Android 13+) to show anything, and exact alarms
@@ -468,7 +468,7 @@ fun RohitAssistantApp(viewModel: AssistantViewModel = viewModel()) {
                                     }
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Text(
-                                        text = "Rohit AI ने एक बाधित सत्र (interrupted session) का पता लगाया है। क्या आप पिछली बची हुई बहु-चरण (multi-step) क्रियाओं को फिर से शुरू करना चाहते हैं या हटाना चाहते हैं?",
+                                        text = "Vani AI ने एक बाधित सत्र (interrupted session) का पता लगाया है। क्या आप पिछली बची हुई बहु-चरण (multi-step) क्रियाओं को फिर से शुरू करना चाहते हैं या हटाना चाहते हैं?",
                                         color = Color.LightGray,
                                         fontSize = 11.sp
                                     )
@@ -649,7 +649,7 @@ fun RohitAssistantApp(viewModel: AssistantViewModel = viewModel()) {
                         )
                     } else if (isThinking) {
                         Text(
-                            text = "Rohit is reasoning...",
+                            text = "Vani is reasoning...",
                             color = Color(0xFFCCC2DC),
                             fontSize = 14.sp,
                             textAlign = TextAlign.Center,
@@ -912,7 +912,7 @@ fun RohitAssistantApp(viewModel: AssistantViewModel = viewModel()) {
                                 OutlinedTextField(
                                     value = typedQuery,
                                     onValueChange = { typedQuery = it },
-                                    placeholder = { Text("Ask Rohit anything...", color = Color(0x99FFFFFF)) },
+                                    placeholder = { Text("Ask Vani anything...", color = Color(0x99FFFFFF)) },
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(52.dp)
@@ -1026,18 +1026,18 @@ fun RohitAssistantApp(viewModel: AssistantViewModel = viewModel()) {
         onClose = { showCustomInstructionsDialog = false }
     )
 
-    val hasJarvisToken by viewModel.hasJarvisToken.collectAsState()
+    val hasVaniToken by viewModel.hasVaniToken.collectAsState()
 
-    // ChatGPT Settings Dialog (Voice, Persona, Clear history, Jarvis Token)
+    // ChatGPT Settings Dialog (Voice, Persona, Clear history, Vani Token)
     ChatGptSettingsDialog(
         isOpen = showChatGptSettingsDialog,
         selectedVoice = selectedVoice,
         selectedPersona = currentPersona,
-        hasJarvisToken = hasJarvisToken,
+        hasJarvisToken = hasVaniToken,
         onVoiceChanged = { viewModel.selectVoice(it) },
         onPersonaChanged = { viewModel.selectPersona(it) },
-        onSaveJarvisToken = { token, cb -> viewModel.saveJarvisToken(token, cb) },
-        onClearJarvisToken = { viewModel.clearJarvisToken() },
+        onSaveJarvisToken = { token, cb -> viewModel.saveVaniToken(token, cb) },
+        onClearJarvisToken = { viewModel.clearVaniToken() },
         onClearAllChats = { viewModel.clearAllChats() },
         onClose = { showChatGptSettingsDialog = false }
     )
@@ -1084,7 +1084,7 @@ fun AppHeader(
 
             Column {
                 Text(
-                    text = "Rohit AI Assistant",
+                    text = "Vani AI Assistant",
                     fontWeight = FontWeight.Black,
                     fontSize = 20.sp,
                     color = Color.White,
@@ -1377,7 +1377,7 @@ fun RemindersTab(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "No reminders yet. Ask Rohit:\n\"Remind me to call Mom today\"",
+                    text = "No reminders yet. Ask Vani:\n\"Remind me to call Mom today\"",
                     textAlign = TextAlign.Center,
                     color = Color(0xFFCCC2DC),
                     fontSize = 13.sp
@@ -1465,7 +1465,7 @@ fun MemoriesTab(
             OutlinedTextField(
                 value = newMemoryText,
                 onValueChange = { newMemoryText = it },
-                placeholder = { Text("Teach Rohit something about you...", color = Color(0x66FFFFFF)) },
+                placeholder = { Text("Teach Vani something about you...", color = Color(0x66FFFFFF)) },
                 modifier = Modifier
                     .weight(1f)
                     .height(52.dp)
@@ -1494,7 +1494,7 @@ fun MemoriesTab(
             ) {
                 Icon(
                     imageVector = Icons.Default.Add,
-                    contentDescription = "Teach Rohit fact",
+                    contentDescription = "Teach Vani fact",
                     tint = Color.White
                 )
             }
@@ -1510,7 +1510,7 @@ fun MemoriesTab(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "Rohit's long term memory is empty.\nAsk Rohit:\n\"Remember that my favorite game is chess.\"",
+                    text = "Vani's long term memory is empty.\nAsk Vani:\n\"Remember that my favorite game is chess.\"",
                     textAlign = TextAlign.Center,
                     color = Color(0xFFCCC2DC),
                     fontSize = 13.sp
@@ -1635,7 +1635,7 @@ fun SettingsPanel(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Rohit Assistant Settings",
+                    text = "Vani Assistant Settings",
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
                     fontSize = 16.sp
@@ -1798,7 +1798,7 @@ fun AgentWorkflowPanel(steps: List<AgentStep>) {
                         .background(Color(0xFF80DEEA))
                 )
                 Text(
-                    text = "Rohit Action Orchestrator",
+                    text = "Vani Action Orchestrator",
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
                     fontSize = 14.sp
@@ -3222,7 +3222,7 @@ fun CertificationTab(viewModel: AssistantViewModel) {
                             Spacer(modifier = Modifier.width(10.dp))
                             Column {
                                 Text(
-                                    text = "Jarvis Mission Certification",
+                                    text = "Vani Mission Certification",
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White,
                                     fontSize = 16.sp

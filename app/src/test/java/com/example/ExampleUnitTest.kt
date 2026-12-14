@@ -564,7 +564,7 @@ class ExampleUnitTest {
         val allowedPlanActions = com.example.viewmodel.AssistantViewModel.ALLOWED_PLAN_ACTIONS
         val expectedServerTools = setOf("send_sms", "update_device", "create_reminder", "open_app", "save_memory")
         assertEquals("ALLOWED_PLAN_ACTIONS must match exact 5 server tools", expectedServerTools, allowedPlanActions)
-        assertEquals("JarvisSseClient.ALLOWED_TOOLS must match ALLOWED_PLAN_ACTIONS", expectedServerTools, com.example.jarvis.JarvisSseClient.ALLOWED_TOOLS)
+        assertEquals("VaniSseClient.ALLOWED_TOOLS must match ALLOWED_PLAN_ACTIONS", expectedServerTools, com.example.jarvis.VaniSseClient.ALLOWED_TOOLS)
         assertFalse("update_policy must never be allowed", "update_policy" in allowedPlanActions)
         assertFalse("delete_data must never be allowed", "delete_data" in allowedPlanActions)
 
@@ -600,7 +600,7 @@ class ExampleUnitTest {
 
     @Test
     fun testJarvisZeroTrustBufferingHoldsActionsUntilDoneEvent() {
-        val streamBuffer = com.example.jarvis.JarvisStreamEventBuffer()
+        val streamBuffer = com.example.jarvis.VaniStreamEventBuffer()
 
         // Step 1: TextDelta arrives
         streamBuffer.onTextDelta("Main aapke liye SMS bhej raha hoon...")
@@ -608,7 +608,7 @@ class ExampleUnitTest {
         assertTrue(streamBuffer.bufferedActions.isEmpty())
 
         // Step 2: Action event arrives from server
-        val actionEvent = com.example.jarvis.JarvisServerEvent.Action(
+        val actionEvent = com.example.jarvis.VaniServerEvent.Action(
             actionId = "act_991823",
             tool = "send_sms",
             args = mapOf("recipient" to "Rahul", "message" to "Meeting at 5"),
@@ -649,11 +649,11 @@ class ExampleUnitTest {
         )
 
         for (errCode in serverErrorCodes) {
-            val streamBuffer = com.example.jarvis.JarvisStreamEventBuffer()
+            val streamBuffer = com.example.jarvis.VaniStreamEventBuffer()
 
             // 1. Plan arrives
             streamBuffer.onPlan(
-                com.example.jarvis.JarvisServerEvent.Plan(
+                com.example.jarvis.VaniServerEvent.Plan(
                     planId = "plan_$errCode",
                     steps = listOf(com.example.jarvis.PlannedStep(stepNumber = 1, tool = "send_sms", description = "Send SMS"))
                 )
@@ -662,7 +662,7 @@ class ExampleUnitTest {
 
             // 2. Action arrives and is buffered
             streamBuffer.onAction(
-                com.example.jarvis.JarvisServerEvent.Action(
+                com.example.jarvis.VaniServerEvent.Action(
                     actionId = "act_$errCode",
                     tool = "send_sms",
                     args = mapOf("recipient" to "102"),
@@ -675,7 +675,7 @@ class ExampleUnitTest {
             assertNull(streamBuffer.pendingActions)
 
             // 3. Error event arrives directly invoking production onError()
-            val errorEvent = com.example.jarvis.JarvisServerEvent.Error(code = errCode, message = "Failed with $errCode")
+            val errorEvent = com.example.jarvis.VaniServerEvent.Error(code = errCode, message = "Failed with $errCode")
             streamBuffer.onError(errorEvent)
 
             // Assert production buffer state guarantees
@@ -845,23 +845,23 @@ class ExampleUnitTest {
         assertEquals("https://new-assistant-dun.vercel.app", BuildConfig.JARVIS_BASE_URL)
 
         // Flow 1: Plain query ("aaj ka din kya hai?") -> text_delta + done, no actions
-        val plainBuffer = com.example.jarvis.JarvisStreamEventBuffer(AssistantViewModel.ALLOWED_PLAN_ACTIONS)
+        val plainBuffer = com.example.jarvis.VaniStreamEventBuffer(AssistantViewModel.ALLOWED_PLAN_ACTIONS)
         plainBuffer.onTextDelta("Aaj Sunday hai.")
         assertNull(plainBuffer.pendingActions)
         assertTrue(plainBuffer.onDone())
         assertNull(plainBuffer.pendingActions)
 
         // Flow 2: Reminder ("Kal subah 8 baje ke liye reminder bana do.") -> consent required only after done
-        val reminderBuffer = com.example.jarvis.JarvisStreamEventBuffer(AssistantViewModel.ALLOWED_PLAN_ACTIONS)
+        val reminderBuffer = com.example.jarvis.VaniStreamEventBuffer(AssistantViewModel.ALLOWED_PLAN_ACTIONS)
         reminderBuffer.onTextDelta("Kal subah 8 baje ka reminder set karne ke liye confirm karein.")
         reminderBuffer.onPlan(
-            com.example.jarvis.JarvisServerEvent.Plan(
+            com.example.jarvis.VaniServerEvent.Plan(
                 planId = "plan_rem_1",
                 steps = listOf(com.example.jarvis.PlannedStep(1, "create_reminder", "Proposed create reminder"))
             )
         )
         reminderBuffer.onAction(
-            com.example.jarvis.JarvisServerEvent.Action(
+            com.example.jarvis.VaniServerEvent.Action(
                 actionId = "act_rem_1",
                 tool = "create_reminder",
                 args = mapOf("title" to "Kal subah 8 baje"),
@@ -880,10 +880,10 @@ class ExampleUnitTest {
         assertTrue(AssistantViewModel.validatePlanActions(reminderActions).first)
 
         // Flow 3: SMS ("Mummy ko SMS bhejo: kal milte hain.") -> gated & bound with ConsentToken upon approval
-        val smsBuffer = com.example.jarvis.JarvisStreamEventBuffer(AssistantViewModel.ALLOWED_PLAN_ACTIONS)
+        val smsBuffer = com.example.jarvis.VaniStreamEventBuffer(AssistantViewModel.ALLOWED_PLAN_ACTIONS)
         smsBuffer.onTextDelta("Mummy ko SMS bhejne ke liye consent dein.")
         smsBuffer.onAction(
-            com.example.jarvis.JarvisServerEvent.Action(
+            com.example.jarvis.VaniServerEvent.Action(
                 actionId = "act_sms_1",
                 tool = "send_sms",
                 args = mapOf("recipient" to "Mummy", "message" to "kal milte hain"),
@@ -906,8 +906,8 @@ class ExampleUnitTest {
         assertTrue(consentToken.verify(smsActions[0].id, "send_sms", smsActions[0].editedParams))
 
         // Flow 4: Invalid token (HTTP 401 -> UNAUTHORIZED) -> error state, pendingActions stays null
-        val unauthBuffer = com.example.jarvis.JarvisStreamEventBuffer(AssistantViewModel.ALLOWED_PLAN_ACTIONS)
-        unauthBuffer.onError(com.example.jarvis.JarvisServerEvent.Error(code = "UNAUTHORIZED", message = "HTTP 401"))
+        val unauthBuffer = com.example.jarvis.VaniStreamEventBuffer(AssistantViewModel.ALLOWED_PLAN_ACTIONS)
+        unauthBuffer.onError(com.example.jarvis.VaniServerEvent.Error(code = "UNAUTHORIZED", message = "HTTP 401"))
         assertTrue(unauthBuffer.isErrorState)
         assertNull(unauthBuffer.pendingActions)
         assertFalse(unauthBuffer.onDone())

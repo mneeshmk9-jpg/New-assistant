@@ -16,9 +16,9 @@ import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.util.concurrent.TimeUnit
 
-sealed class JarvisServerEvent {
-    data class TextDelta(val delta: String) : JarvisServerEvent()
-    data class Plan(val planId: String, val steps: List<PlannedStep>) : JarvisServerEvent()
+sealed class VaniServerEvent {
+    data class TextDelta(val delta: String) : VaniServerEvent()
+    data class Plan(val planId: String, val steps: List<PlannedStep>) : VaniServerEvent()
     data class Action(
         val actionId: String,
         val tool: String,
@@ -26,10 +26,12 @@ sealed class JarvisServerEvent {
         val riskLevel: String,
         val requiresConsent: Boolean,
         val allowParallel: Boolean
-    ) : JarvisServerEvent()
-    data class Error(val code: String, val message: String? = null) : JarvisServerEvent()
-    object Done : JarvisServerEvent()
+    ) : VaniServerEvent()
+    data class Error(val code: String, val message: String? = null) : VaniServerEvent()
+    object Done : VaniServerEvent()
 }
+
+typealias JarvisServerEvent = VaniServerEvent
 
 data class PlannedStep(
     val stepNumber: Int,
@@ -37,18 +39,22 @@ data class PlannedStep(
     val description: String
 )
 
-data class JarvisHistoryTurn(
+data class VaniHistoryTurn(
     val role: String,
     val text: String
 )
 
-data class JarvisAssistantRequest(
+typealias JarvisHistoryTurn = VaniHistoryTurn
+
+data class VaniAssistantRequest(
     val text: String,
-    val history: List<JarvisHistoryTurn> = emptyList()
+    val history: List<VaniHistoryTurn> = emptyList()
 )
 
+typealias JarvisAssistantRequest = VaniAssistantRequest
+
 /**
- * Native OkHttp SSE stream client for the Jarvis /api/assistant endpoint.
+ * Native OkHttp SSE stream client for the Vani /api/assistant endpoint.
  *
  * Enforces zero-trust stream invariants:
  * 1. HTTPS transport enforcement.
@@ -56,12 +62,12 @@ data class JarvisAssistantRequest(
  * 3. Strict schema validation of parsed events.
  * 4. Buffering of planned steps & actions until 'done' event arrives.
  */
-class JarvisSseClient(
+class VaniSseClient(
     private val tokenManager: SecureTokenManager,
     private val baseUrl: String = BuildConfig.JARVIS_BASE_URL
 ) {
     companion object {
-        private const val TAG = "JarvisSseClient"
+        private const val TAG = "VaniSseClient"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
         val ALLOWED_TOOLS = setOf(
@@ -75,10 +81,10 @@ class JarvisSseClient(
         .writeTimeout(15, TimeUnit.SECONDS)
         .build()
 
-    fun streamAssistant(request: JarvisAssistantRequest): Flow<JarvisServerEvent> = flow {
+    fun streamAssistant(request: VaniAssistantRequest): Flow<VaniServerEvent> = flow {
         val token = tokenManager.getToken()
         if (token.isNullOrEmpty()) {
-            emit(JarvisServerEvent.Error(code = "UNAUTHORIZED", message = "Device Bearer token missing"))
+            emit(VaniServerEvent.Error(code = "UNAUTHORIZED", message = "Device Bearer token missing"))
             return@flow
         }
 
@@ -86,7 +92,7 @@ class JarvisSseClient(
 
         // Enforce HTTPS unless debug localhost
         if (!endpoint.startsWith("https://") && !endpoint.startsWith("http://10.0.2.2") && !endpoint.startsWith("http://localhost")) {
-            emit(JarvisServerEvent.Error(code = "SECURITY_VIOLATION", message = "Non-HTTPS endpoint rejected"))
+            emit(VaniServerEvent.Error(code = "SECURITY_VIOLATION", message = "Non-HTTPS endpoint rejected"))
             return@flow
         }
 
@@ -127,14 +133,14 @@ class JarvisSseClient(
                     504 -> "UPSTREAM_TIMEOUT"
                     else -> "UPSTREAM_ERROR"
                 }
-                emit(JarvisServerEvent.Error(code = code, message = "HTTP ${response.code}"))
+                emit(VaniServerEvent.Error(code = code, message = "HTTP ${response.code}"))
                 response.close()
                 return@flow
             }
 
             val body = response.body
             if (body == null) {
-                emit(JarvisServerEvent.Error(code = "UPSTREAM_ERROR", message = "Empty response body"))
+                emit(VaniServerEvent.Error(code = "UPSTREAM_ERROR", message = "Empty response body"))
                 return@flow
             }
 
@@ -149,14 +155,14 @@ class JarvisSseClient(
                     val payload = trimmed.substring(5).trim()
                     if (payload == "[DONE]") {
                         hasReceivedDone = true
-                        emit(JarvisServerEvent.Done)
+                        emit(VaniServerEvent.Done)
                         break
                     }
 
                     val event = parseSsePayload(payload)
                     if (event != null) {
-                        if (event is JarvisServerEvent.Done) hasReceivedDone = true
-                        if (event is JarvisServerEvent.Error) hasReceivedError = true
+                        if (event is VaniServerEvent.Done) hasReceivedDone = true
+                        if (event is VaniServerEvent.Error) hasReceivedError = true
 
                         emit(event)
 
@@ -165,7 +171,7 @@ class JarvisSseClient(
                         }
                     } else {
                         // Malformed payload triggers upstream error and aborts
-                        emit(JarvisServerEvent.Error(code = "UPSTREAM_ERROR", message = "Malformed SSE JSON event payload"))
+                        emit(VaniServerEvent.Error(code = "UPSTREAM_ERROR", message = "Malformed SSE JSON event payload"))
                         hasReceivedError = true
                         break
                     }
@@ -176,16 +182,16 @@ class JarvisSseClient(
 
             // Invariant: Stream must terminate with either Done or Error
             if (!hasReceivedDone && !hasReceivedError) {
-                emit(JarvisServerEvent.Error(code = "UPSTREAM_ERROR", message = "Stream disconnected unexpectedly without terminal event"))
+                emit(VaniServerEvent.Error(code = "UPSTREAM_ERROR", message = "Stream disconnected unexpectedly without terminal event"))
             }
 
         } catch (e: Exception) {
             Log.e(TAG, "SSE connection error: ${e.javaClass.simpleName}")
-            emit(JarvisServerEvent.Error(code = "NETWORK_ERROR", message = e.localizedMessage))
+            emit(VaniServerEvent.Error(code = "NETWORK_ERROR", message = e.localizedMessage))
         }
     }.flowOn(Dispatchers.IO)
 
-    private fun parseSsePayload(jsonStr: String): JarvisServerEvent? {
+    private fun parseSsePayload(jsonStr: String): VaniServerEvent? {
         return try {
             val root = JSONObject(jsonStr)
             val type = root.optString("type")
@@ -193,7 +199,7 @@ class JarvisSseClient(
             when (type) {
                 "text_delta" -> {
                     val delta = root.optString("delta", "")
-                    JarvisServerEvent.TextDelta(delta = delta)
+                    VaniServerEvent.TextDelta(delta = delta)
                 }
                 "plan" -> {
                     val planId = root.optString("planId", "plan_${System.currentTimeMillis()}")
@@ -216,7 +222,7 @@ class JarvisSseClient(
                             )
                         )
                     }
-                    JarvisServerEvent.Plan(planId = planId, steps = stepsList)
+                    VaniServerEvent.Plan(planId = planId, steps = stepsList)
                 }
                 "action" -> {
                     val actionId = root.optString("actionId", "act_${System.currentTimeMillis()}")
@@ -244,7 +250,7 @@ class JarvisSseClient(
                         argsMap[key] = argsObj.optString(key, "")
                     }
 
-                    JarvisServerEvent.Action(
+                    VaniServerEvent.Action(
                         actionId = actionId,
                         tool = tool,
                         args = argsMap,
@@ -256,9 +262,9 @@ class JarvisSseClient(
                 "error" -> {
                     val code = root.optString("code", "UPSTREAM_ERROR")
                     val msg = if (root.has("message") && !root.isNull("message")) root.optString("message") else null
-                    JarvisServerEvent.Error(code = code, message = msg)
+                    VaniServerEvent.Error(code = code, message = msg)
                 }
-                "done" -> JarvisServerEvent.Done
+                "done" -> VaniServerEvent.Done
                 else -> null
             }
         } catch (e: Exception) {
@@ -267,3 +273,5 @@ class JarvisSseClient(
         }
     }
 }
+
+typealias JarvisSseClient = VaniSseClient
