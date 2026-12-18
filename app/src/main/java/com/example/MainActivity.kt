@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -97,6 +98,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -140,6 +142,7 @@ import com.example.database.MemoryItem
 import com.example.database.ReminderItem
 import com.example.database.SmartDevice
 import com.example.ui.theme.MyApplicationTheme
+import com.example.ui.voice.VoiceHomeScreen
 import com.example.viewmodel.AssistantViewModel
 import com.example.viewmodel.AgentStep
 import com.example.viewmodel.StepStatus
@@ -197,6 +200,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
+
+/** Who asked for the microphone permission, so a grant only starts the matching flow. */
+enum class MicRequestSource { NONE, VOICE_HOME, VOICE_MODE, WAKE_WORD, CONTINUOUS, LEGACY_LISTENING }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -256,12 +262,22 @@ fun VaniAssistantApp(viewModel: AssistantViewModel = viewModel()) {
         )
     }
 
+    // Set immediately before each permission request, and cleared when it is answered or cancelled.
+    var micRequestSource by rememberSaveable { mutableStateOf(MicRequestSource.NONE) }
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
         onResult = { isGranted ->
             hasMicPermission = isGranted
+            val source = micRequestSource
+            micRequestSource = MicRequestSource.NONE
             if (isGranted) {
-                viewModel.startListening()
+                when (source) {
+                    MicRequestSource.VOICE_HOME, MicRequestSource.VOICE_MODE -> viewModel.openVoiceMode()
+                    MicRequestSource.WAKE_WORD -> viewModel.toggleWakeWordMode()
+                    MicRequestSource.CONTINUOUS -> viewModel.toggleContinuousMode()
+                    MicRequestSource.LEGACY_LISTENING -> viewModel.startListening()
+                    MicRequestSource.NONE -> Unit
+                }
             } else {
                 Toast.makeText(context, "Microphone permission is required for voice commands.", Toast.LENGTH_LONG).show()
             }
@@ -326,6 +342,19 @@ fun VaniAssistantApp(viewModel: AssistantViewModel = viewModel()) {
     val selectedVoice by viewModel.selectedVoice.collectAsState()
     val currentPersona by viewModel.currentPersona.collectAsState()
     val isVoiceModeOpen by viewModel.isVoiceModeOpen.collectAsState()
+    // Voice-first home: shown on launch. The keyboard button opens the tabs, and Back returns here.
+    var showVoiceHome by rememberSaveable { mutableStateOf(true) }
+    val isListeningNow by viewModel.isListening.collectAsState()
+    val isThinkingNow by viewModel.isThinking.collectAsState()
+    val isSpeakingNow by viewModel.isSpeaking.collectAsState()
+    BackHandler(enabled = showVoiceHome && isVoiceModeOpen) {
+        viewModel.closeVoiceMode()
+    }
+    BackHandler(enabled = !showVoiceHome) {
+        // Stop mic and speech before going back to the voice home.
+        viewModel.closeVoiceMode()
+        showVoiceHome = true
+    }
     val sessionMessages by viewModel.currentSessionMessages.collectAsState()
 
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
@@ -390,6 +419,45 @@ fun VaniAssistantApp(viewModel: AssistantViewModel = viewModel()) {
             modifier = Modifier.fillMaxSize(),
             contentWindowInsets = WindowInsets.safeDrawing
         ) { innerPadding ->
+            if (showVoiceHome) {
+                VoiceHomeScreen(
+                    isListening = isListeningNow,
+                    isThinking = isThinkingNow,
+                    isSpeaking = isSpeakingNow,
+                    statusText = when {
+                        isListeningNow -> "Listening…"
+                        isThinkingNow -> "Vani is thinking…"
+                        isSpeakingNow -> "Speaking…"
+                        else -> "Ready to assist · Tap or say 'Hey Vani'"
+                    },
+                    onMicClick = {
+                        if (isVoiceModeOpen) {
+                            viewModel.closeVoiceMode()
+                        } else if (hasMicPermission) {
+                            viewModel.openVoiceMode()
+                        } else {
+                            micRequestSource = MicRequestSource.VOICE_HOME
+                            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    },
+                    onKeyboardClick = {
+                        // Pause voice, then open the chat tab.
+                        micRequestSource = MicRequestSource.NONE
+                        viewModel.closeVoiceMode()
+                        showVoiceHome = false
+                        activeTab = 3
+                    },
+                    onShareClick = {
+                        val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(android.content.Intent.EXTRA_TEXT, "Hey Vani — your AI companion.")
+                        }
+                        context.startActivity(android.content.Intent.createChooser(send, "Share Vani"))
+                    },
+                    modifier = Modifier.fillMaxSize().padding(innerPadding)
+                )
+                return@Scaffold
+            }
             // Modern Dark Background Canvas
             Box(
                 modifier = Modifier
@@ -415,6 +483,7 @@ fun VaniAssistantApp(viewModel: AssistantViewModel = viewModel()) {
                             if (hasMicPermission) {
                                 viewModel.openVoiceMode()
                             } else {
+                                micRequestSource = MicRequestSource.VOICE_MODE
                                 permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                             }
                         },
@@ -621,6 +690,7 @@ fun VaniAssistantApp(viewModel: AssistantViewModel = viewModel()) {
                             if (hasMicPermission) {
                                 viewModel.openVoiceMode()
                             } else {
+                                micRequestSource = MicRequestSource.VOICE_MODE
                                 permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                             }
                         },
@@ -685,6 +755,7 @@ fun VaniAssistantApp(viewModel: AssistantViewModel = viewModel()) {
                                     if (hasMicPermission) {
                                         viewModel.toggleWakeWordMode()
                                     } else {
+                                        micRequestSource = MicRequestSource.WAKE_WORD
                                         permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                     }
                                 }
@@ -739,6 +810,7 @@ fun VaniAssistantApp(viewModel: AssistantViewModel = viewModel()) {
                                     if (hasMicPermission) {
                                         viewModel.toggleContinuousMode()
                                     } else {
+                                        micRequestSource = MicRequestSource.CONTINUOUS
                                         permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                     }
                                 }
@@ -849,6 +921,7 @@ fun VaniAssistantApp(viewModel: AssistantViewModel = viewModel()) {
                                         if (hasMicPermission) {
                                             viewModel.startListening()
                                         } else {
+                                            micRequestSource = MicRequestSource.LEGACY_LISTENING
                                             permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                         }
                                     }
@@ -996,7 +1069,7 @@ fun VaniAssistantApp(viewModel: AssistantViewModel = viewModel()) {
 
     // ChatGPT Voice Mode Animated Glowing Orb Dialog
     ChatGptVoiceModeDialog(
-        isOpen = isVoiceModeOpen,
+        isOpen = isVoiceModeOpen && !showVoiceHome,
         isListening = isListening,
         isSpeaking = isSpeaking,
         interimText = interimText,
@@ -2073,1446 +2146,4 @@ fun ProposedActionsReviewPanel(
                                     }
                                     if (index < actions.size - 1) {
                                         IconButton(
-                                            onClick = { onMoveDown(pAction.id) },
-                                            modifier = Modifier.size(20.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.ArrowDownward,
-                                                contentDescription = "Move Down",
-                                                tint = Color.White.copy(alpha = 0.6f),
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                        }
-                                    }
-                                }
-
-                                // Checkbox to Toggle
-                                Checkbox(
-                                    checked = pAction.isEnabled,
-                                    onCheckedChange = { onToggle(pAction) },
-                                    colors = CheckboxDefaults.colors(
-                                        checkedColor = Color(0xFF80DEEA),
-                                        uncheckedColor = Color.White.copy(alpha = 0.4f),
-                                        checkmarkColor = Color(0xFF0D0E15)
-                                    ),
-                                    modifier = Modifier.size(24.dp).testTag("action_checkbox_${pAction.action}")
-                                )
-
-                                // Action Icon
-                                val icon = when (pAction.action) {
-                                    "send_sms" -> Icons.Default.Sms
-                                    "update_device" -> Icons.Default.Lightbulb
-                                    "create_reminder" -> Icons.Default.TaskAlt
-                                    "open_app" -> Icons.Default.PhoneAndroid
-                                    "web_search" -> Icons.Default.Search
-                                    "save_memory" -> Icons.Default.Psychology
-                                    else -> Icons.Default.Edit
-                                }
-                                Icon(
-                                    imageVector = icon,
-                                    contentDescription = null,
-                                    tint = if (pAction.isEnabled) Color(0xFF80DEEA) else Color.White.copy(alpha = 0.4f),
-                                    modifier = Modifier.size(20.dp)
-                                )
-
-                                // Action Label
-                                Text(
-                                    text = pAction.description,
-                                    color = if (pAction.isEnabled) Color.White else Color.White.copy(alpha = 0.4f),
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.weight(1f)
-                                )
-
-                                // Delete Action Button
-                                IconButton(
-                                    onClick = { onRemove(pAction.id) },
-                                    modifier = Modifier.size(24.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Delete,
-                                        contentDescription = "Remove Action",
-                                        tint = Color(0xFFE57373).copy(alpha = 0.8f),
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-
-                            // Expandable Custom Parameter Editing (only visible when action is enabled)
-                            if (pAction.isEnabled) {
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Column(
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.padding(start = 28.dp)
-                                ) {
-                                    when (pAction.action) {
-                                        "send_sms" -> {
-                                            // Recipient Input
-                                            OutlinedTextField(
-                                                value = pAction.editedParams["recipient"] ?: "",
-                                                onValueChange = { onEditParam(pAction, "recipient", it) },
-                                                label = { Text("Recipient", fontSize = 10.sp) },
-                                                textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 12.sp),
-                                                modifier = Modifier.fillMaxWidth().testTag("sms_recipient_input"),
-                                                colors = OutlinedTextFieldDefaults.colors(
-                                                    focusedBorderColor = Color(0xFF80DEEA),
-                                                    unfocusedBorderColor = Color.White.copy(alpha = 0.2f),
-                                                    focusedLabelColor = Color(0xFF80DEEA),
-                                                    unfocusedLabelColor = Color.White.copy(alpha = 0.6f)
-                                                )
-                                            )
-
-                                            // SMS Message Input
-                                            OutlinedTextField(
-                                                value = pAction.editedParams["message"] ?: "",
-                                                onValueChange = { onEditParam(pAction, "message", it) },
-                                                label = { Text("Message Body", fontSize = 10.sp) },
-                                                textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 12.sp),
-                                                modifier = Modifier.fillMaxWidth().testTag("sms_message_input"),
-                                                colors = OutlinedTextFieldDefaults.colors(
-                                                    focusedBorderColor = Color(0xFF80DEEA),
-                                                    unfocusedBorderColor = Color.White.copy(alpha = 0.2f),
-                                                    focusedLabelColor = Color(0xFF80DEEA),
-                                                    unfocusedLabelColor = Color.White.copy(alpha = 0.6f)
-                                                )
-                                            )
-
-                                            // Disambiguation / Suggested Matches Area
-                                            if (pAction.availableContacts.isNotEmpty()) {
-                                                Spacer(modifier = Modifier.height(4.dp))
-                                                Text(
-                                                    text = "Select matching contact:",
-                                                    color = Color(0xFF80DEEA),
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                                Row(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .horizontalScroll(rememberScrollState())
-                                                        .padding(vertical = 4.dp),
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                                ) {
-                                                    pAction.availableContacts.forEach { contact ->
-                                                        val isSelected = pAction.selectedContact?.phoneNumber == contact.phoneNumber
-                                                        AssistChip(
-                                                            onClick = { onSelectContact(pAction, contact) },
-                                                            label = {
-                                                                Text(
-                                                                    text = "${contact.name} (${contact.phoneNumber})",
-                                                                    fontSize = 10.sp,
-                                                                    color = if (isSelected) Color(0xFF0D0E15) else Color.White
-                                                                )
-                                                            },
-                                                            colors = AssistChipDefaults.assistChipColors(
-                                                                containerColor = if (isSelected) Color(0xFF80DEEA) else Color(0x22FFFFFF),
-                                                                labelColor = if (isSelected) Color(0xFF0D0E15) else Color.White
-                                                            ),
-                                                            border = BorderStroke(
-                                                                width = 1.dp,
-                                                                color = if (isSelected) Color(0xFF80DEEA) else Color.White.copy(alpha = 0.2f)
-                                                            )
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        "create_reminder" -> {
-                                            OutlinedTextField(
-                                                value = pAction.editedParams["title"] ?: "",
-                                                onValueChange = { onEditParam(pAction, "title", it) },
-                                                label = { Text("Reminder Title", fontSize = 10.sp) },
-                                                textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 12.sp),
-                                                modifier = Modifier.fillMaxWidth().testTag("reminder_title_input"),
-                                                colors = OutlinedTextFieldDefaults.colors(
-                                                    focusedBorderColor = Color(0xFF80DEEA),
-                                                    unfocusedBorderColor = Color.White.copy(alpha = 0.2f),
-                                                    focusedLabelColor = Color(0xFF80DEEA),
-                                                    unfocusedLabelColor = Color.White.copy(alpha = 0.6f)
-                                                )
-                                            )
-                                        }
-                                        "web_search" -> {
-                                            OutlinedTextField(
-                                                value = pAction.editedParams["query"] ?: "",
-                                                onValueChange = { onEditParam(pAction, "query", it) },
-                                                label = { Text("Search Query", fontSize = 10.sp) },
-                                                textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 12.sp),
-                                                modifier = Modifier.fillMaxWidth().testTag("search_query_input"),
-                                                colors = OutlinedTextFieldDefaults.colors(
-                                                    focusedBorderColor = Color(0xFF80DEEA),
-                                                    unfocusedBorderColor = Color.White.copy(alpha = 0.2f),
-                                                    focusedLabelColor = Color(0xFF80DEEA),
-                                                    unfocusedLabelColor = Color.White.copy(alpha = 0.6f)
-                                                )
-                                            )
-                                        }
-                                        "save_memory" -> {
-                                            OutlinedTextField(
-                                                value = pAction.editedParams["fact"] ?: "",
-                                                onValueChange = { onEditParam(pAction, "fact", it) },
-                                                label = { Text("Fact to Remember", fontSize = 10.sp) },
-                                                textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 12.sp),
-                                                modifier = Modifier.fillMaxWidth().testTag("memory_fact_input"),
-                                                colors = OutlinedTextFieldDefaults.colors(
-                                                    focusedBorderColor = Color(0xFF80DEEA),
-                                                    unfocusedBorderColor = Color.White.copy(alpha = 0.2f),
-                                                    focusedLabelColor = Color(0xFF80DEEA),
-                                                    unfocusedLabelColor = Color.White.copy(alpha = 0.6f)
-                                                )
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // Action Confirmation Buttons
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                OutlinedButton(
-                    onClick = onCancel,
-                    modifier = Modifier.weight(1f).testTag("consent_cancel_button"),
-                    border = BorderStroke(1.dp, Color(0xFFE57373)),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFE57373))
-                ) {
-                    Text("Cancel", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                }
-
-                val enabledCount = actions.count { it.isEnabled }
-                Button(
-                    onClick = onConfirm,
-                    enabled = enabledCount > 0,
-                    modifier = Modifier.weight(1.5f).testTag("consent_confirm_button"),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFF80DEEA),
-                        contentColor = Color(0xFF0D0E15)
-                    )
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Check,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = if (enabledCount > 0) "Execute ($enabledCount)" else "Select Action",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun GovernanceTab(
-    viewModel: AssistantViewModel,
-    modifier: Modifier = Modifier
-) {
-    val policies by viewModel.policies.collectAsState()
-    val auditLogs by viewModel.auditLogs.collectAsState()
-    val dryRunMode by viewModel.dryRunMode.collectAsState()
-    val simulatedConfidence by viewModel.simulatedConfidence.collectAsState()
-    val isTtsReady by viewModel.isTtsReady.collectAsState()
-    val isEmergencyStopped by viewModel.isEmergencyStopped.collectAsState()
-    val sandboxTimeoutMs by viewModel.sandboxTimeoutMs.collectAsState()
-    val activeSessionId by viewModel.activeSessionId.collectAsState()
-    val permissionsState by viewModel.permissionsState.collectAsState()
-    val toolReputations by viewModel.toolReputations.collectAsState()
-    val simulateRollbackFailure by viewModel.simulateRollbackFailure.collectAsState()
-
-    LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        // 0. EMERGENCY STOP & SESSION CONTEXT CONTROLLER
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = if (isEmergencyStopped) Color(0x33E57373) else Color(0x15D32F2F)
-                ),
-                border = BorderStroke(1.5.dp, if (isEmergencyStopped) Color(0xFFE57373) else Color(0xFFD32F2F).copy(alpha = 0.5f))
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text(
-                                text = "🚨 SYSTEM EMERGENCY STOP",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFFE57373),
-                                letterSpacing = 1.sp
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = if (activeSessionId.isNotEmpty()) "Active Session: $activeSessionId" else "System Status: Idle Monitoring",
-                                color = Color.White.copy(alpha = 0.7f),
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-                        
-                        if (isEmergencyStopped) {
-                            Text(
-                                text = "🛑 ABORTED",
-                                color = Color(0xFFE57373),
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                modifier = Modifier
-                                    .background(Color(0x33E57373), RoundedCornerShape(4.dp))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        } else {
-                            Text(
-                                text = "🛡️ SECURE",
-                                color = Color(0xFF81C784),
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier
-                                    .background(Color(0x1181C784), RoundedCornerShape(4.dp))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                    
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        text = "विपत्तिजनक स्थितियों में चल रहे सभी AI एजेंट क्रियाकलापों को तुरंत रद्द करें और डेटा को उसकी पुरानी सुरक्षित स्थिति में वापस लाएं (Auto-Rollback)।",
-                        color = Color.LightGray,
-                        fontSize = 11.sp
-                    )
-                    Spacer(modifier = Modifier.height(14.dp))
-                    
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Button(
-                            onClick = { viewModel.triggerEmergencyStop() },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(44.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD32F2F)),
-                            shape = RoundedCornerShape(8.dp),
-                            enabled = !isEmergencyStopped
-                        ) {
-                            Icon(Icons.Default.Security, contentDescription = "Emergency Stop", modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("ABORT ALL ACTIONS", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                        }
-                        
-                        if (isEmergencyStopped) {
-                            OutlinedButton(
-                                onClick = { viewModel.resetEmergencyStop() },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(44.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f)),
-                                shape = RoundedCornerShape(8.dp)
-                            ) {
-                                Icon(Icons.Default.Undo, contentDescription = "Reset Emergency Stop", modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("RESET HALT", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                }
-            }
-        }
- 
-        // 1. System Capabilities Engine
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0x11FFFFFF)),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.1f))
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "⚙️ DEVICE CAPABILITY ENGINE",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF80DEEA),
-                        letterSpacing = 1.sp
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        CapabilityBadge(name = "📶 Net Connection", isOk = true)
-                        CapabilityBadge(name = "💬 Speech Voice", isOk = isTtsReady)
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        CapabilityBadge(name = "🎤 STT Engine", isOk = true)
-                        CapabilityBadge(name = "🛡️ Safety Policy", isOk = true)
-                    }
-                }
-            }
-        }
- 
-        // 2. RUNTIME PERMISSION ENGINE
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0x11FFFFFF)),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.1f))
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "🔑 RUNTIME PERMISSION ENGINE",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF80DEEA),
-                        letterSpacing = 1.sp
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "सुरक्षा उल्लंघन रोकने के लिए टूल चलाने से पहले आवश्यक परमिशन की जाँच करें। टेस्ट करने के लिए इन्हें टॉगल करें:",
-                        color = Color.LightGray,
-                        fontSize = 11.sp
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    
-                    permissionsState.forEach { (permission, isGranted) ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 6.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = when (permission) {
-                                        "SEND_SMS" -> "📤 SEND_SMS (संदेश भेजना)"
-                                        "READ_CONTACTS" -> "📖 READ_CONTACTS (संपर्क पढ़ना)"
-                                        "LOCATION" -> "📍 ACCESS_LOCATION (स्थान)"
-                                        "BACKGROUND_EXECUTION" -> "🔄 BACKGROUND_SERVICE (पृष्ठभूमि निष्पादन)"
-                                        "BATTERY_OPTIMIZATION_DISABLED" -> "⚡ BATTERY_OPTIMIZATION (बैटरी सीमा हटाना)"
-                                        else -> permission
-                                    },
-                                    color = Color.White,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Switch(
-                                checked = isGranted,
-                                onCheckedChange = { viewModel.togglePermission(permission, it) },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color(0xFF81C784),
-                                    checkedTrackColor = Color(0xFF1B5E20)
-                                )
-                            )
-                        }
-                        HorizontalDivider(color = Color.White.copy(alpha = 0.05f))
-                    }
-                }
-            }
-        }
- 
-        // 3. TOOL SANDBOX CONTROLLER
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0x11FFFFFF)),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.1f))
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "📦 TOOL SANDBOX EXECUTION CONTROLS",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF80DEEA),
-                        letterSpacing = 1.sp
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    
-                    Text(
-                        text = "Tool Maximum Execution Timeout: ${sandboxTimeoutMs}ms",
-                        color = Color.White,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "यदि कोई टूल इस समय सीमा से अधिक समय लेता है, तो सैंडबॉक्स उसे निरस्त (Abort) कर देगा।",
-                        color = Color.LightGray,
-                        fontSize = 11.sp
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Slider(
-                        value = sandboxTimeoutMs.toFloat(),
-                        onValueChange = { viewModel.setSandboxTimeout(it.toInt()) },
-                        valueRange = 1000f..10000f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = Color(0xFF80DEEA),
-                            activeTrackColor = Color(0xFF80DEEA)
-                        )
-                    )
-                }
-            }
-        }
- 
-        // 4. Policy Engine Configuration Rules (with Priority labels)
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0x11FFFFFF)),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.1f))
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "🛡️ SECURITY POLICY ENGINE & RESOLUTION",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF80DEEA),
-                        letterSpacing = 1.sp
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    
-                    policies.forEach { rule ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        text = rule.title,
-                                        color = Color.White,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    
-                                    val priorityColor = when (rule.priority) {
-                                        "SYSTEM" -> Color(0xFFE57373)
-                                        "SECURITY" -> Color(0xFFFFB74D)
-                                        "USER" -> Color(0xFF64B5F6)
-                                        "SESSION" -> Color(0xFF81C784)
-                                        else -> Color.White
-                                    }
-                                    Text(
-                                        text = rule.priority,
-                                        color = priorityColor,
-                                        fontSize = 8.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier
-                                            .border(1.dp, priorityColor.copy(alpha = 0.3f), RoundedCornerShape(4.dp))
-                                            .padding(horizontal = 4.dp, vertical = 1.dp)
-                                    )
-                                }
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = rule.description,
-                                    color = Color.LightGray,
-                                    fontSize = 11.sp
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Switch(
-                                checked = rule.isEnabled,
-                                onCheckedChange = { viewModel.togglePolicy(rule.id, it) },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color(0xFF80DEEA),
-                                    checkedTrackColor = Color(0xFF3F326D)
-                                )
-                            )
-                        }
-                        HorizontalDivider(color = Color.White.copy(alpha = 0.05f))
-                    }
-                }
-            }
-        }
- 
-        // 5. TOOL HEALTH & REPUTATION ENGINE
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0x11FFFFFF)),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.1f))
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "📊 TOOL HEALTH & REPUTATION INDEX",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF80DEEA),
-                        letterSpacing = 1.sp
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    
-                    if (toolReputations.isEmpty()) {
-                        Text(
-                            text = "No tools run in this session. Running tools generates real-time reputation analysis.",
-                            color = Color.White.copy(alpha = 0.5f),
-                            fontSize = 12.sp,
-                            modifier = Modifier.padding(vertical = 4.dp)
-                        )
-                    } else {
-                        toolReputations.forEach { rep ->
-                            Column(modifier = Modifier.padding(vertical = 6.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = rep.toolName.uppercase(),
-                                        color = Color.White,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = "${rep.successRate}% Success Rate",
-                                        color = if (rep.successRate >= 90) Color(0xFF81C784) else if (rep.successRate >= 50) Color(0xFFFFB74D) else Color(0xFFE57373),
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "Total Calls: ${rep.totalCalls} | Failures: ${rep.failureCalls}",
-                                        color = Color.LightGray,
-                                        fontSize = 11.sp
-                                    )
-                                    Text(
-                                        text = "Avg Time: ${rep.avgExecutionTime} ms",
-                                        color = Color.White.copy(alpha = 0.5f),
-                                        fontSize = 11.sp
-                                    )
-                                }
-                                Spacer(modifier = Modifier.height(8.dp))
-                                HorizontalDivider(color = Color.White.copy(alpha = 0.05f))
-                            }
-                        }
-                    }
-                }
-            }
-        }
- 
-        // 6. Dry Run Simulation Controller
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0x15140F26)),
-                border = BorderStroke(1.dp, Color(0xFF80DEEA).copy(alpha = 0.2f))
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "🧪 DRY RUN & CONFIDENCE SIMULATOR",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF80DEEA),
-                        letterSpacing = 1.sp
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Dry Run / Simulation Mode",
-                                color = Color.White,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "हमेशा कार्य करने से पहले पूरा प्लान दिखाएँ",
-                                color = Color.LightGray,
-                                fontSize = 11.sp
-                            )
-                        }
-                        Switch(
-                            checked = dryRunMode,
-                            onCheckedChange = { viewModel.setDryRunMode(it) },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color(0xFF80DEEA),
-                                checkedTrackColor = Color(0xFF3F326D)
-                            )
-                        )
-                    }
- 
-                    Spacer(modifier = Modifier.height(14.dp))
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.05f))
-                    Spacer(modifier = Modifier.height(12.dp))
- 
-                    Text(
-                        text = "Simulated Intent Confidence: $simulatedConfidence%",
-                        color = Color.White,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "80% से कम होने पर कॉन्फिडेंस की कमी की पुष्टि मांगेगा",
-                        color = Color.LightGray,
-                        fontSize = 11.sp
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Slider(
-                        value = simulatedConfidence.toFloat(),
-                        onValueChange = { viewModel.setSimulatedConfidence(it.toInt()) },
-                        valueRange = 0f..100f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = Color(0xFF80DEEA),
-                            activeTrackColor = Color(0xFF80DEEA)
-                        )
-                    )
-                }
-            }
-        }
-
-        // 6b. Adversarial Governance & Resilience Testing Controls
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0x15FF1744)),
-                border = BorderStroke(1.dp, Color(0xFFFF1744).copy(alpha = 0.3f))
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "⚔️ ADVERSARIAL VERIFICATION & RESILIENCE",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFFFF8A80),
-                        letterSpacing = 1.sp
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text(
-                        text = "Governance chain integrity verification and failure class simulation.",
-                        color = Color.LightGray,
-                        fontSize = 11.sp
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Simulate Rollback Failure",
-                                color = Color.White,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "Forces state restoration failure to trigger ROLLBACK_FAILED",
-                                color = Color.White.copy(alpha = 0.6f),
-                                fontSize = 11.sp
-                            )
-                        }
-                        Switch(
-                            checked = simulateRollbackFailure,
-                            onCheckedChange = { viewModel.setSimulateRollbackFailure(it) },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color(0xFFFF1744),
-                                checkedTrackColor = Color(0xFF5C0011)
-                            )
-                        )
-                    }
-                }
-            }
-        }
- 
-        // 7. Detailed Audit Trail Logs
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0x11FFFFFF)),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.1f))
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "📋 AGENT AUDIT TRAIL LOGS",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF80DEEA),
-                            letterSpacing = 1.sp
-                        )
-                        if (auditLogs.isNotEmpty()) {
-                            Text(
-                                text = "Clear Logs",
-                                color = Color(0xFFFF8A65),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.clickable { viewModel.clearAuditLogs() }
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(12.dp))
- 
-                    if (auditLogs.isEmpty()) {
-                        Text(
-                            text = "No actions executed yet. Try talking to the assistant!",
-                            color = Color.White.copy(alpha = 0.5f),
-                            fontSize = 12.sp,
-                            modifier = Modifier.padding(vertical = 12.dp)
-                        )
-                    } else {
-                        auditLogs.forEach { log ->
-                            AuditLogItemView(log = log)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun AuditLogItemView(log: com.example.database.AuditLog) {
-    var expandedChain by remember { mutableStateOf(false) }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 6.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color(0x18FFFFFF))
-            .border(1.dp, Color.White.copy(alpha = 0.07f), RoundedCornerShape(12.dp))
-            .padding(12.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = log.toolName.uppercase(),
-                    color = Color.White,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                RiskBadge(risk = log.riskLevel)
-                
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = log.sessionId,
-                    color = Color(0xFF80DEEA),
-                    fontSize = 8.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier
-                        .background(Color(0x2280DEEA), RoundedCornerShape(4.dp))
-                        .padding(horizontal = 4.dp, vertical = 1.dp)
-                )
-            }
-            
-            val formattedTime = java.text.SimpleDateFormat("hh:mm:ss a", java.util.Locale.getDefault()).format(java.util.Date(log.timestamp))
-            Text(
-                text = formattedTime,
-                color = Color.White.copy(alpha = 0.4f),
-                fontSize = 10.sp
-            )
-        }
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = "Params: ${log.parameters}",
-            color = Color.LightGray,
-            fontSize = 11.sp
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                val statusColor = when (log.status) {
-                    "SUCCESS" -> Color(0xFF81C784)
-                    "FAILED" -> Color(0xFFE57373)
-                    "ROLLED_BACK" -> Color(0xFFFFB74D)
-                    "ROLLING_BACK" -> Color(0xFFFFD54F)
-                    "ROLLBACK_FAILED" -> Color(0xFFFF1744)
-                    "RECOVERY_REQUIRED" -> Color(0xFFFF9100)
-                    else -> Color.White
-                }
-                val statusText = when (log.status) {
-                    "SUCCESS" -> "✅ SUCCESS"
-                    "FAILED" -> "❌ FAILED"
-                    "ROLLED_BACK" -> "🛡️ ROLLED BACK"
-                    "ROLLING_BACK" -> "⏳ ROLLING BACK"
-                    "ROLLBACK_FAILED" -> "💥 ROLLBACK FAILED"
-                    "RECOVERY_REQUIRED" -> "⚠️ RECOVERY REQ"
-                    else -> log.status
-                }
-                Text(
-                    text = statusText,
-                    color = statusColor,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                
-                Spacer(modifier = Modifier.width(8.dp))
-                val permColor = if (log.permissionStatus == "DENIED") Color(0xFFE57373) else Color(0xFF81C784)
-                Text(
-                    text = "Perm: ${log.permissionStatus ?: "GRANTED"}",
-                    color = permColor,
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Medium
-                )
-
-                if (log.rollbackSupported && log.status == "SUCCESS") {
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "(Rollback Ready)",
-                        color = Color(0xFF80DEEA),
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            }
-            Text(
-                text = "${log.executionTimeMs} ms",
-                color = Color.White.copy(alpha = 0.5f),
-                fontSize = 11.sp
-            )
-        }
-        if (log.errorMessage != null) {
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = "Error: ${log.errorMessage}",
-                color = Color(0xFFFFDAD6),
-                fontSize = 10.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-        }
-
-        Spacer(modifier = Modifier.height(6.dp))
-
-        // Forensic Autopsy Chain Toggle Button
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(6.dp))
-                .background(Color(0x2280DEEA))
-                .clickable { expandedChain = !expandedChain }
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("🔬", fontSize = 11.sp)
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    text = if (expandedChain) "Hide Forensic Autopsy Chain" else "View Forensic Decision Chain (11 Nodes)",
-                    color = Color(0xFF80DEEA),
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-            Text(
-                text = if (expandedChain) "▲" else "▼",
-                color = Color(0xFF80DEEA),
-                fontSize = 9.sp
-            )
-        }
-
-        // Expandable Forensic Chain Visualization
-        AnimatedVisibility(visible = expandedChain) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xFF0F0B1E))
-                    .border(1.dp, Color(0xFF80DEEA).copy(alpha = 0.2f), RoundedCornerShape(8.dp))
-                    .padding(10.dp)
-            ) {
-                Text(
-                    text = "IMMUTABLE FORENSIC DECISION AUDIT",
-                    color = Color(0xFF80DEEA),
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 10.sp
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-
-                val rollbackStateInfo = when {
-                    log.rollbackDetails == "PARTIAL" -> Pair("PARTIAL_RESTORE", Color(0xFFFFB74D))
-                    log.rollbackDetails == "FAILED" || (log.status == "FAILED" && log.errorMessage?.contains("Rollback", true) == true) -> Pair("CASCADE_FAILED", Color(0xFFE57373))
-                    log.status == "ROLLED_BACK" || log.rollbackDetails == "RESTORED" -> Pair("CASCADE_RESTORED", Color(0xFF81C784))
-                    log.rollbackSupported && log.status == "SUCCESS" -> Pair("AVAILABLE", Color(0xFF80DEEA))
-                    else -> Pair("NOT_APPLICABLE", Color.Gray)
-                }
-
-                val chainNodes = listOf(
-                    Triple("1. SESSION", log.sessionId, Color(0xFF80DEEA)),
-                    Triple("2. USER INTENT", log.userIntent ?: "Natural voice/UI instruction", Color.White),
-                    Triple("3. LLM PLAN", log.llmPlan ?: "Tool: ${log.toolName} with arguments", Color(0xFFD0BCFF)),
-                    Triple("4. CONFIDENCE", "${(log.confidenceScore * 100).toInt().coerceAtLeast(85)}%", Color(0xFF81C784)),
-                    Triple("5. POLICY DECISION", log.policyDecision ?: "ALLOWED", if (log.status == "FAILED" && log.errorMessage?.contains("Policy", true) == true) Color(0xFFE57373) else Color(0xFF81C784)),
-                    Triple("6. RISK LEVEL", log.riskLevel, when (log.riskLevel) { "HIGH", "CRITICAL" -> Color(0xFFE57373); "MEDIUM" -> Color(0xFFFFB74D); else -> Color(0xFF81C784) }),
-                    Triple("7. CAPABILITY CHECK", log.capabilityCheck ?: "DEVICE_ONLINE", Color(0xFF81C784)),
-                    Triple("8. PERMISSION CHECK", log.permissionStatus ?: "GRANTED", if (log.permissionStatus == "DENIED") Color(0xFFE57373) else Color(0xFF81C784)),
-                    Triple("9. USER CONSENT", if (log.userConfirmation) AuditTraceAnchor.USER_CONFIRMED.tag else "NOT_REQUIRED", Color(0xFF80DEEA)),
-                    Triple("10. EXECUTION", "${log.status} (${log.executionTimeMs} ms)", if (log.status == "SUCCESS") Color(0xFF81C784) else Color(0xFFE57373)),
-                    Triple("11. ROLLBACK", rollbackStateInfo.first, rollbackStateInfo.second)
-                )
-
-                chainNodes.forEachIndexed { idx, (label, value, color) ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 2.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = label,
-                            color = Color.Gray,
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Text(
-                            text = value,
-                            color = color,
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1
-                        )
-                    }
-                    if (idx < chainNodes.size - 1) {
-                        HorizontalDivider(color = Color.White.copy(alpha = 0.04f), modifier = Modifier.padding(vertical = 1.dp))
-                    }
-                }
-            }
-        }
-    }
-}
-
-
-@Composable
-fun CapabilityBadge(name: String, isOk: Boolean) {
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (isOk) Color(0x1181C784) else Color(0x11E57373))
-            .border(1.dp, if (isOk) Color(0x3381C784) else Color(0x33E57373), RoundedCornerShape(8.dp))
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            modifier = Modifier
-                .size(6.dp)
-                .clip(CircleShape)
-                .background(if (isOk) Color(0xFF81C784) else Color(0xFFE57373))
-        )
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(text = name, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-    }
-}
-
-@Composable
-fun RiskBadge(risk: String) {
-    val (color, text) = when (risk.uppercase()) {
-        "LOW" -> Color(0xFF81C784) to "LOW RISK"
-        "MEDIUM" -> Color(0xFFFFD54F) to "MED RISK"
-        "HIGH" -> Color(0xFFFF8A65) to "HIGH RISK"
-        "CRITICAL" -> Color(0xFFE57373) to "CRITICAL"
-        else -> Color.White to risk
-    }
-    Text(
-        text = text,
-        color = color,
-        fontSize = 9.sp,
-        fontWeight = FontWeight.Bold,
-        modifier = Modifier
-            .border(1.dp, color.copy(alpha = 0.3f), RoundedCornerShape(4.dp))
-            .padding(horizontal = 4.dp, vertical = 1.dp)
-    )
-}
-
-@Composable
-fun CertificationTab(viewModel: AssistantViewModel) {
-    val goldenMissions by viewModel.goldenMissions.collectAsState()
-    val certifications by viewModel.certifications.collectAsState()
-
-    val latestCert = certifications.firstOrNull()
-    val certifiedCount = certifications.count { it.status == "CERTIFIED" }
-    val avgScore = if (certifications.isNotEmpty()) {
-        certifications.map { it.totalScore }.average().toInt()
-    } else 0
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        // 1. Mission Certification Status Shield Banner
-        item {
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("certification_shield_card"),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF1E1538)),
-                border = BorderStroke(
-                    1.dp,
-                    when (latestCert?.status) {
-                        "CERTIFIED" -> Color(0xFF81C784)
-                        "UNCERTIFIED" -> Color(0xFFFFD54F)
-                        "FAILED" -> Color(0xFFE57373)
-                        else -> Color(0xFF80DEEA)
-                    }
-                )
-            ) {
-                Column(modifier = Modifier.padding(20.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("🎯", fontSize = 24.sp)
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column {
-                                Text(
-                                    text = "Vani Mission Certification",
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White,
-                                    fontSize = 16.sp
-                                )
-                                Text(
-                                    text = "Golden Dataset & Evidence Validation",
-                                    color = Color(0xFFCCC2DC),
-                                    fontSize = 12.sp
-                                )
-                            }
-                        }
-
-                        val statusText = latestCert?.status ?: "READY"
-                        val statusBg = when (statusText) {
-                            "CERTIFIED" -> Color(0x3381C784)
-                            "UNCERTIFIED" -> Color(0x33FFD54F)
-                            "FAILED" -> Color(0x33E57373)
-                            else -> Color(0x3380DEEA)
-                        }
-                        val statusBorder = when (statusText) {
-                            "CERTIFIED" -> Color(0xFF81C784)
-                            "UNCERTIFIED" -> Color(0xFFFFD54F)
-                            "FAILED" -> Color(0xFFE57373)
-                            else -> Color(0xFF80DEEA)
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(statusBg)
-                                .border(1.dp, statusBorder, RoundedCornerShape(12.dp))
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
-                        ) {
-                            Text(
-                                text = "🛡️ $statusText",
-                                color = statusBorder,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column {
-                            Text("Missions Certified", color = Color.Gray, fontSize = 11.sp)
-                            Text("$certifiedCount / ${certifications.size}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                        }
-                        Column {
-                            Text("Avg Match Score", color = Color.Gray, fontSize = 11.sp)
-                            Text("$avgScore%", color = Color(0xFF81C784), fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                        }
-                        Column {
-                            Text("Golden Benchmarks", color = Color.Gray, fontSize = 11.sp)
-                            Text("${goldenMissions.size} Standards", color = Color(0xFF80DEEA), fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            onClick = { viewModel.runGoldenBenchmarkSuite() },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("run_benchmark_button"),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7F52FF)),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Text("🚀 Run Golden Benchmark", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        }
-
-                        OutlinedButton(
-                            onClick = { viewModel.clearAllCertifications() },
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f))
-                        ) {
-                            Text("🗑️ Clear", color = Color.LightGray, fontSize = 12.sp)
-                        }
-                    }
-                }
-            }
-        }
-
-        // 2. Latest Certification Detail Card
-        if (latestCert != null) {
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFF140F26)),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.1f))
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text(
-                            text = "Latest Certification Evaluation",
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            fontSize = 14.sp
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = "Query: \"${latestCert?.userQuery}\"",
-                            color = Color(0xFFCCC2DC),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column {
-                                Text("Planning Validator", color = Color.Gray, fontSize = 11.sp)
-                                Text("${latestCert?.planningScore?.toInt()}% Match", color = Color(0xFF81C784), fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            }
-                            Column {
-                                Text("Execution Validator", color = Color.Gray, fontSize = 11.sp)
-                                Text("${latestCert?.executionScore?.toInt()}% Anchor Coverage", color = Color(0xFF80DEEA), fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = latestCert?.certificationNotes ?: "",
-                            color = Color.LightGray,
-                            fontSize = 11.sp
-                        )
-                    }
-                }
-            }
-        }
-
-        // 3. Golden Dataset Standards Catalog Header
-        item {
-            Text(
-                text = "Golden Dataset Standards (${goldenMissions.size})",
-                fontWeight = FontWeight.Bold,
-                color = Color.White,
-                fontSize = 15.sp,
-                modifier = Modifier.padding(top = 8.dp)
-            )
-        }
-
-        items(goldenMissions.size) { index ->
-            val mission = goldenMissions[index]
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0x22FFFFFF)),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f))
-            ) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "${mission.id}: ${mission.title}",
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            fontSize = 13.sp
-                        )
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(Color(0xFF3F326D))
-                                .padding(horizontal = 8.dp, vertical = 2.dp)
-                        ) {
-                            Text(mission.category, color = Color(0xFFD0BCFF), fontSize = 10.sp)
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(mission.description, color = Color.Gray, fontSize = 11.sp)
-
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = "Sample Query: \"${mission.sampleQueries.split(",").firstOrNull() ?: ""}\"",
-                        color = Color(0xFFCCC2DC),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(Color(0x2281C784))
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                        ) {
-                            Text("Min Plan: ${mission.minPlanningScore.toInt()}%", color = Color(0xFF81C784), fontSize = 10.sp)
-                        }
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(Color(0x2280DEEA))
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                        ) {
-                            Text("Min Exec: ${mission.minExecutionScore.toInt()}%", color = Color(0xFF80DEEA), fontSize = 10.sp)
-                        }
-                    }
-                }
-            }
-        }
-
-        // 4. Mission Certification History Audit Stream
-        if (certifications.isNotEmpty()) {
-            item {
-                Text(
-                    text = "Certification Audit History (${certifications.size})",
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                    fontSize = 15.sp,
-                    modifier = Modifier.padding(top = 12.dp)
-                )
-            }
-
-            items(certifications.size) { idx ->
-                val cert = certifications[idx]
-                val statusColor = when (cert.status) {
-                    "CERTIFIED" -> Color(0xFF81C784)
-                    "UNCERTIFIED" -> Color(0xFFFFD54F)
-                    else -> Color(0xFFE57373)
-                }
-
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color(0x15FFFFFF)),
-                    border = BorderStroke(1.dp, statusColor.copy(alpha = 0.3f))
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = cert.status,
-                                    color = statusColor,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 11.sp
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "Mission: ${cert.missionId}",
-                                    color = Color.Gray,
-                                    fontSize = 10.sp
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = cert.userQuery,
-                                color = Color.White,
-                                fontSize = 12.sp,
-                                maxLines = 1
-                            )
-                        }
-
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(
-                                text = "${cert.totalScore.toInt()}% Match",
-                                color = statusColor,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp
-                            )
-                            Text(
-                                text = "Plan: ${cert.planningScore.toInt()}% | Exec: ${cert.executionScore.toInt()}%",
-                                color = Color.Gray,
-                                fontSize = 9.sp
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
+    
