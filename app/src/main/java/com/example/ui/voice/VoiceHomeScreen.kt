@@ -1,5 +1,6 @@
 package com.example.ui.voice
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -32,6 +33,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,6 +45,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.layout.ContentScale
@@ -56,6 +62,7 @@ import com.example.R
 import com.example.ui.theme.ChatGptDarkBg
 import com.example.ui.theme.ChatGptSurface
 import kotlin.math.sin
+import kotlinx.coroutines.delay
 
 private val Cyan = Color(0xFF22D3EE)
 private val Violet = Color(0xFFA855F7)
@@ -159,6 +166,16 @@ fun VoiceHomeScreen(
             Canvas(modifier = Modifier.size(310.dp)) {
                 val w = size.width
                 val h = size.height
+                if (active) {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(accent.copy(alpha = 0.10f + 0.12f * wave), Color.Transparent),
+                            center = center,
+                            radius = w * 0.5f
+                        ),
+                        radius = w * 0.5f
+                    )
+                }
                 for (i in 0..1) {
                     rotate(ringSpin * (if (i == 0) 1f else -0.6f)) {
                         drawOval(
@@ -171,14 +188,31 @@ fun VoiceHomeScreen(
                     }
                 }
             }
-            Image(
-                painter = painterResource(R.drawable.vani_mascot),
-                contentDescription = "Vani mascot",
-                contentScale = ContentScale.Fit,
+            Box(
                 modifier = Modifier
                     .size(260.dp)
-                    .offset(y = float.dp)
-            )
+                    .graphicsLayer {
+                        translationY = float * density
+                        rotationZ = float * 0.25f
+                        val breathe = 1f + (float + 6f) / 12f * 0.015f
+                        scaleX = breathe
+                        scaleY = breathe
+                    }
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.vani_mascot_base),
+                    contentDescription = "Vani mascot",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.matchParentSize()
+                )
+                VaniFace(
+                    isListening = isListening,
+                    isThinking = isThinking,
+                    isSpeaking = isSpeaking,
+                    wave = { wave },
+                    modifier = Modifier.matchParentSize()
+                )
+            }
         }
 
         // Live waveform
@@ -269,5 +303,108 @@ fun VoiceHomeScreen(
             fontSize = 13.sp,
             modifier = Modifier.padding(top = 4.dp)
         )
+    }
+}
+
+/**
+ * Animated face drawn over the face-less mascot image (vani_mascot_base).
+ * Coordinates are in the source image's pixel space (435 x 450) and scaled to fit.
+ * Idle: blinks, winks now and then, smiles. Listening: wider eyes. Thinking: eyes look
+ * around, small mouth. Speaking: mouth opens and closes with the wave value.
+ */
+@Composable
+private fun VaniFace(
+    isListening: Boolean,
+    isThinking: Boolean,
+    isSpeaking: Boolean,
+    wave: () -> Float,
+    modifier: Modifier = Modifier
+) {
+    val blink = remember { Animatable(1f) }
+    val wink = remember { Animatable(1f) }
+    LaunchedEffect(Unit) {
+        var n = 0
+        while (true) {
+            delay(2400L + (n % 3) * 800L)
+            if (n % 4 == 3) {
+                wink.animateTo(0.08f, tween(110))
+                delay(260)
+                wink.animateTo(1f, tween(150))
+            } else {
+                blink.animateTo(0.08f, tween(80))
+                blink.animateTo(1f, tween(120))
+            }
+            n++
+        }
+    }
+    val eyeScale = if (isListening) 1.15f else 1f
+
+    Canvas(modifier = modifier) {
+        // Read the animation value here so only drawing (not recomposition) runs each frame.
+        val waveValue = wave()
+        val gazeX = if (isThinking) (waveValue * 2f - 1f) * 7f else 0f
+        val gazeY = if (isThinking) -6f else 0f
+        val s = size.height / 450f
+        val ox = (size.width - 435f * s) / 2f
+        val eyeColor = Color(0xFF2EE6F6)
+
+        fun eye(cx: Float, cy: Float, w: Float, h: Float) {
+            val ww = w * s
+            val hh = h * s
+            val x = ox + cx * s - ww / 2f
+            val y = cy * s - hh / 2f
+            val pad = 8f * s
+            drawRoundRect(
+                color = eyeColor.copy(alpha = 0.16f),
+                topLeft = Offset(x - pad, y - pad),
+                size = Size(ww + 2f * pad, hh + 2f * pad),
+                cornerRadius = CornerRadius(ww / 2f + pad)
+            )
+            drawRoundRect(
+                color = eyeColor,
+                topLeft = Offset(x, y),
+                size = Size(ww, hh),
+                cornerRadius = CornerRadius(minOf(ww, hh) / 2f)
+            )
+            if (hh > 14f * s) {
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.85f),
+                    radius = ww * 0.14f,
+                    center = Offset(x + ww * 0.35f, y + hh * 0.26f)
+                )
+            }
+        }
+
+        eye(196f + gazeX * 0.6f, 198f + gazeY, 30f, 36f * eyeScale * blink.value * wink.value)
+        eye(303f + gazeX, 222f + gazeY, 28f, 40f * eyeScale * blink.value)
+
+        when {
+            isSpeaking -> {
+                val openH = (6f + 22f * waveValue) * s
+                drawOval(
+                    color = eyeColor,
+                    topLeft = Offset(ox + (248f - 17f) * s, 254f * s - openH / 2f),
+                    size = Size(34f * s, openH)
+                )
+            }
+            isThinking -> {
+                drawOval(
+                    color = eyeColor,
+                    topLeft = Offset(ox + (248f - 7f) * s, (252f - 5f) * s),
+                    size = Size(14f * s, 10f * s)
+                )
+            }
+            else -> {
+                val smile = Path().apply {
+                    moveTo(ox + 224f * s, 246f * s)
+                    quadraticBezierTo(ox + 248f * s, 272f * s, ox + 272f * s, 246f * s)
+                }
+                drawPath(
+                    path = smile,
+                    color = eyeColor,
+                    style = Stroke(width = 5f * s, cap = StrokeCap.Round)
+                )
+            }
+        }
     }
 }
