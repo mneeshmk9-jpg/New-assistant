@@ -35,6 +35,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
@@ -81,6 +82,8 @@ fun VoiceHomeScreen(
     onMicClick: () -> Unit,
     onKeyboardClick: () -> Unit,
     onShareClick: () -> Unit,
+    hasError: Boolean = false,
+    micLevel: () -> Float = { 0f },
     modifier: Modifier = Modifier
 ) {
     val transition = rememberInfiniteTransition(label = "vani-home")
@@ -216,6 +219,8 @@ fun VoiceHomeScreen(
                     isThinking = isThinking,
                     isSpeaking = isSpeaking,
                     wave = { wave },
+                    hasError = hasError,
+                    micLevel = micLevel,
                     modifier = Modifier
                         .matchParentSize()
                         .graphicsLayer {
@@ -234,14 +239,15 @@ fun VoiceHomeScreen(
                 .height(56.dp)
         ) {
             val bars = 28
+            val mic = micLevel()
             val gap = size.width / bars
             val barW = gap * 0.45f
             for (i in 0 until bars) {
                 val phase = (i % 7) / 7f
-                val level = if (active) {
-                    0.25f + 0.75f * (0.5f + 0.5f * sin((wave + phase) * 6.28f))
-                } else {
-                    0.08f
+                val level = when {
+                    isListening -> 0.10f + 0.90f * (mic * (0.5f + 0.5f * sin((wave + phase) * 6.28f)))
+                    active -> 0.25f + 0.75f * (0.5f + 0.5f * sin((wave + phase) * 6.28f))
+                    else -> 0.08f
                 }
                 val barH = size.height * level
                 drawRoundRect(
@@ -334,8 +340,22 @@ private fun VaniFace(
     isThinking: Boolean,
     isSpeaking: Boolean,
     wave: () -> Float,
+    hasError: Boolean,
+    micLevel: () -> Float,
     modifier: Modifier = Modifier
 ) {
+    val happyState = remember { mutableStateOf(false) }
+    val wasSpeaking = remember { mutableStateOf(false) }
+    // Smile happily for a moment after finishing a reply without an error.
+    LaunchedEffect(isSpeaking) {
+        if (isSpeaking) happyState.value = false
+        if (wasSpeaking.value && !isSpeaking && !hasError) {
+            happyState.value = true
+            delay(2500)
+            happyState.value = false
+        }
+        wasSpeaking.value = isSpeaking
+    }
     val blink = remember { Animatable(1f) }
     val wink = remember { Animatable(1f) }
     val wanderX = remember { Animatable(0f) }
@@ -386,8 +406,6 @@ private fun VaniFace(
             }
         }
     }
-    val eyeScale = if (isListening) 1.15f else 1f
-
     Canvas(modifier = modifier) {
         // Read animation values here so only drawing (not recomposition) runs each frame.
         val waveValue = wave()
@@ -395,8 +413,18 @@ private fun VaniFace(
         val s = minOf(size.width / 435f, size.height / 450f)
         val ox = (size.width - 435f * s) / 2f
         val oy = (size.height - 450f * s) / 2f
-        val eyeColor = Color(0xFF2EE6F6)
+        val level = micLevel()
+        // Mood: sad after an error (until the next try), happy right after a good reply.
+        val sad = hasError && !isSpeaking && !isThinking && !isListening
+        val happy = happyState.value && !sad
+        val eyeColor = if (sad) Color(0xFF6FA8C7) else Color(0xFF2EE6F6)
         val violet = Color(0xFFA855F7)
+        val eyeScale = when {
+            sad -> 0.78f
+            happy -> 0.55f
+            isListening -> 1.1f + 0.35f * level   // eyes widen with the user's voice
+            else -> 1f
+        }
 
         // Irregular, syllable-like mouth openness 0..1 while speaking.
         val talk = if (isSpeaking) {
@@ -421,14 +449,14 @@ private fun VaniFace(
         }
         val slow = 0.5f + 0.5f * sin(t * 1.6f)
         val heartbeat = sin(t * 2.4f).coerceAtLeast(0f).pow(6)
-        glow(42f, 203f, 40f, violet, if (isListening) 0.20f + 0.25f * (0.5f + 0.5f * sin(t * 6f)) else 0.06f + 0.06f * slow)
-        glow(75f, 328f, 62f, eyeColor, if (isListening) 0.18f + 0.22f * waveValue else 0.05f + 0.07f * slow)
+        glow(42f, 203f, 40f, violet, if (isListening) 0.20f + 0.45f * level else 0.06f + 0.06f * slow)
+        glow(75f, 328f, 62f, eyeColor, if (isListening) 0.18f + 0.40f * level else 0.05f + 0.07f * slow)
         glow(265f, 369f, 46f, eyeColor, if (isSpeaking) 0.12f + 0.30f * talk else 0.05f + 0.22f * heartbeat)
 
         // Gaze: wandering eyes, plus looking up and around while thinking.
-        val calm = if (isListening) 0.25f else 1f
+        val calm = if (isListening) 0.25f else if (sad) 0.3f else 1f
         val gazeX = wanderX.value * calm + if (isThinking) (waveValue * 2f - 1f) * 7f else 0f
-        val gazeY = wanderY.value * calm + if (isThinking) -6f else 0f
+        val gazeY = wanderY.value * calm + if (isThinking) -6f else if (sad) 4f else 0f
         val breathe = 1f + 0.03f * sin(t * 2.1f)
         val bounce = -1.6f * talk
 
@@ -481,15 +509,20 @@ private fun VaniFace(
             }
             else -> {
                 // Smile that breathes, and widens now and then.
-                val lift = 24f + 4f * sin(t * 1.2f) + 4f * sin(t * 0.37f).coerceAtLeast(0f)
+                val lift = when {
+                    sad -> -16f
+                    happy -> 38f
+                    else -> 24f + 4f * sin(t * 1.2f) + 4f * sin(t * 0.37f).coerceAtLeast(0f)
+                }
+                val baseY = if (sad) 256f else 246f
                 val smile = Path().apply {
-                    moveTo(ox + 224f * s, oy + 246f * s)
-                    quadraticBezierTo(ox + 248f * s, oy + (246f + lift) * s, ox + 272f * s, oy + 246f * s)
+                    moveTo(ox + 224f * s, oy + baseY * s)
+                    quadraticBezierTo(ox + 248f * s, oy + (baseY + lift) * s, ox + 272f * s, oy + baseY * s)
                 }
                 drawPath(
                     path = smile,
                     color = eyeColor,
-                    style = Stroke(width = 5f * s, cap = StrokeCap.Round)
+                    style = Stroke(width = (if (happy) 6.5f else 5f) * s, cap = StrokeCap.Round)
                 )
             }
         }

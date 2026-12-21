@@ -104,6 +104,10 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     private val _isTtsReady = MutableStateFlow(false)
     val isTtsReady: StateFlow<Boolean> = _isTtsReady.asStateFlow()
 
+    // Smoothed microphone loudness 0..1 while the user is speaking (drives the voice home visuals).
+    private val _micLevel = MutableStateFlow(0f)
+    val micLevel: StateFlow<Float> = _micLevel.asStateFlow()
+
     private val _agentSteps = MutableStateFlow<List<AgentStep>>(emptyList())
     val agentSteps: StateFlow<List<AgentStep>> = _agentSteps.asStateFlow()
 
@@ -848,6 +852,9 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 // Fallback to US English
                 textToSpeech?.setLanguage(Locale.US)
             }
+            pickNaturalVoice()
+            textToSpeech?.setSpeechRate(0.95f) // a touch slower than default feels less robotic
+            textToSpeech?.setPitch(1.0f)
             _isTtsReady.value = true
 
             // Set the progress listener once globally
@@ -865,6 +872,40 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
         } else {
             Log.e("RohitAI", "TTS Initialization failed")
         }
+    }
+
+    /** Prefers the highest-quality installed (offline) voice for the current language. */
+    private fun pickNaturalVoice() {
+        try {
+            val tts = textToSpeech ?: return
+            val lang = tts.language ?: return
+            val best = tts.voices
+                ?.filter {
+                    it.locale.language == lang.language &&
+                        !it.isNetworkConnectionRequired &&
+                        !it.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
+                }
+                ?.maxByOrNull {
+                    it.quality * 10 +
+                        (if (it.locale.country == lang.country) 5 else 0) +
+                        (if (it.name.contains("-x-")) 3 else 0)
+                }
+            if (best != null) tts.voice = best
+        } catch (e: Exception) {
+            Log.w("RohitAI", "Could not pick a better TTS voice", e)
+        }
+    }
+
+    /** Removes markdown, links and emoji so the voice reads naturally instead of saying symbols. */
+    private fun speechSafe(text: String): String {
+        return text
+            .replace(Regex("https?://\\S+"), " link ")
+            .replace(Regex("[*_#`>~|]+"), " ")
+            .replace(Regex("[\\p{So}\\p{Cn}\\uFE0F\\u200D]"), "")
+            .replace(Regex("([.!?।,:;])\\s*\\n+"), "$1 ")
+            .replace(Regex("\\s*\\n+\\s*"), ". ")
+            .replace(Regex("\\s{2,}"), " ")
+            .trim()
     }
 
     private fun handleUtteranceFinished(utteranceId: String?) {
@@ -949,7 +990,8 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun speak(text: String) {
-        if (_isTtsReady.value) {
+        val spoken = speechSafe(text)
+        if (_isTtsReady.value && spoken.isNotEmpty()) {
             _isSpeaking.value = true
             activeUtterances.clear()
             streamFinished = true
@@ -957,18 +999,19 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             val params = Bundle().apply {
                 putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, "RohitSpeechId")
             }
-            textToSpeech?.speak(text, TextToSpeech.QUEUE_FLUSH, params, "RohitSpeechId")
+            textToSpeech?.speak(spoken, TextToSpeech.QUEUE_FLUSH, params, "RohitSpeechId")
         }
     }
 
     fun speakAccumulating(text: String, utteranceId: String) {
-        if (_isTtsReady.value && text.trim().isNotEmpty()) {
+        val spoken = speechSafe(text)
+        if (_isTtsReady.value && spoken.isNotEmpty()) {
             _isSpeaking.value = true
             activeUtterances.add(utteranceId)
             val params = Bundle().apply {
                 putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, utteranceId)
             }
-            textToSpeech?.speak(text, TextToSpeech.QUEUE_ADD, params, utteranceId)
+            textToSpeech?.speak(spoken, TextToSpeech.QUEUE_ADD, params, utteranceId)
         }
     }
 
@@ -997,13 +1040,16 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             }
 
             override fun onRmsChanged(rmsdB: Float) {
-                // RMS sound changes can be used for waveform animation
+                // rmsdB is roughly -2..10; smooth it so the visuals don't flicker.
+                val target = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+                _micLevel.value = _micLevel.value * 0.6f + target * 0.4f
             }
 
             override fun onBufferReceived(buffer: ByteArray?) {}
 
             override fun onEndOfSpeech() {
                 _isListening.value = false
+                _micLevel.value = 0f
                 _interimSpeechText.value = when {
                     _isContinuousModeActive.value -> "Continuous mode (Analyzing)..."
                     else -> "Processing voice..."
@@ -1012,6 +1058,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
 
             override fun onError(error: Int) {
                 _isListening.value = false
+                _micLevel.value = 0f
                 
                 if (_isContinuousModeActive.value && !_isSpeaking.value && !_isThinking.value) {
                     consecutiveSilenceCount++

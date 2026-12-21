@@ -347,6 +347,29 @@ fun VaniAssistantApp(viewModel: AssistantViewModel = viewModel()) {
     val isListeningNow by viewModel.isListening.collectAsState()
     val isThinkingNow by viewModel.isThinking.collectAsState()
     val isSpeakingNow by viewModel.isSpeaking.collectAsState()
+    // Read lazily (inside drawing) so the mic level doesn't recompose this whole screen.
+    val micLevelState = viewModel.micLevel.collectAsState()
+    val ttsReady by viewModel.isTtsReady.collectAsState()
+    var greetedThisLaunch by rememberSaveable { mutableStateOf(false) }
+
+    // Say hello once a day when the voice home is first shown and the voice is ready.
+    LaunchedEffect(showVoiceHome, ttsReady) {
+        if (showVoiceHome && ttsReady && !greetedThisLaunch) {
+            greetedThisLaunch = true
+            val prefs = context.getSharedPreferences("vani_prefs", android.content.Context.MODE_PRIVATE)
+            val today = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(java.util.Date())
+            if (prefs.getString("last_greeting_day", null) != today) {
+                prefs.edit().putString("last_greeting_day", today).apply()
+                val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+                val hello = when {
+                    hour < 12 -> "सुप्रभात"
+                    hour < 17 -> "नमस्कार"
+                    else -> "शुभ संध्या"
+                }
+                viewModel.speak("$hello! मैं वाणी हूँ। बताइए, मैं आपकी क्या मदद करूँ?")
+            }
+        }
+    }
     BackHandler(enabled = showVoiceHome && isVoiceModeOpen) {
         viewModel.closeVoiceMode()
     }
@@ -424,6 +447,8 @@ fun VaniAssistantApp(viewModel: AssistantViewModel = viewModel()) {
                     isListening = isListeningNow,
                     isThinking = isThinkingNow,
                     isSpeaking = isSpeakingNow,
+                    hasError = errorMessage != null,
+                    micLevel = { micLevelState.value },
                     statusText = when {
                         isListeningNow -> "Listening…"
                         isThinkingNow -> "Vani is thinking…"
