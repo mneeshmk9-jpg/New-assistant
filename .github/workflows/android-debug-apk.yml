@@ -34,8 +34,20 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug
 
+      - name: Upload Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
       - name: Run Android unit tests
-        run: ./gradlew :app:testDebugUnitTest --rerun-tasks --no-build-cache --info
+        run: |
+          if ! ./gradlew :app:testDebugUnitTest --rerun-tasks --no-build-cache --info; then
+            echo "Unit tests failed; waiting 90s before retrying once (handles transient Maven 429 errors)..."
+            sleep 90
+            ./gradlew :app:testDebugUnitTest --rerun-tasks --no-build-cache --info
+          fi
 
       - name: Upload Android unit test reports
         if: always()
@@ -46,10 +58,3 @@ jobs:
             app/build/reports/tests/testDebugUnitTest/
             app/build/test-results/testDebugUnitTest/
           if-no-files-found: warn
-
-      - name: Upload Debug APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: app-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
