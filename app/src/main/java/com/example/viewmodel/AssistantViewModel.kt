@@ -55,6 +55,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
+import com.example.ui.voice.VaniGesture
 import kotlinx.coroutines.Dispatchers
 import java.util.Locale
 import com.example.service.WakeWordEventBridge
@@ -103,6 +104,29 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val _isTtsReady = MutableStateFlow(false)
     val isTtsReady: StateFlow<Boolean> = _isTtsReady.asStateFlow()
+
+    // Current body-language move on the voice home (reset to NONE after a few seconds).
+    private val _gesture = MutableStateFlow(VaniGesture.NONE)
+    val gesture: StateFlow<VaniGesture> = _gesture.asStateFlow()
+    private var gestureJob: kotlinx.coroutines.Job? = null
+    private var finishedReplies = 0
+
+    fun playGesture(gesture: VaniGesture, holdMs: Long = 2600L) {
+        gestureJob?.cancel()
+        _gesture.value = gesture
+        gestureJob = viewModelScope.launch {
+            delay(holdMs)
+            _gesture.value = VaniGesture.NONE
+        }
+    }
+
+    /** After every third finished reply Vani gives a thumbs up, so it feels natural, not repetitive. */
+    private fun onReplyFinished() {
+        finishedReplies++
+        if (finishedReplies % 3 == 0 && _gesture.value == VaniGesture.NONE && _errorMessage.value == null) {
+            playGesture(VaniGesture.THUMBS_UP, 2200L)
+        }
+    }
 
     // Smoothed microphone loudness 0..1 while the user is speaking (drives the voice home visuals).
     private val _micLevel = MutableStateFlow(0f)
@@ -913,10 +937,12 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             activeUtterances.remove(utteranceId)
             if (activeUtterances.isEmpty() && streamFinished) {
                 _isSpeaking.value = false
+                onReplyFinished()
                 restartListeningIfNeeded()
             }
         } else {
             _isSpeaking.value = false
+            onReplyFinished()
             restartListeningIfNeeded()
         }
     }
@@ -1233,6 +1259,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     // --- Core LLM Reasoning & Action Loop ---
     fun processUserQuery(query: String) {
         if (query.trim().isEmpty()) return
+        VaniGesture.fromUserText(query)?.let { playGesture(it) }
 
         viewModelScope.launch {
             _isThinking.value = true

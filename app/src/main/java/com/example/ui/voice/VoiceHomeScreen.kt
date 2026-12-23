@@ -1,6 +1,9 @@
 package com.example.ui.voice
 
+import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -14,6 +17,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -50,6 +55,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -83,6 +89,7 @@ fun VoiceHomeScreen(
     onKeyboardClick: () -> Unit,
     onShareClick: () -> Unit,
     hasError: Boolean = false,
+    gesture: VaniGesture = VaniGesture.NONE,
     micLevel: () -> Float = { 0f },
     modifier: Modifier = Modifier
 ) {
@@ -114,6 +121,111 @@ fun VoiceHomeScreen(
             RepeatMode.Reverse
         ),
         label = "wave"
+    )
+
+    // Neck sway and hand movement (-1..1, each on its own rhythm so nothing moves in lockstep).
+    val neck by transition.animateFloat(
+        initialValue = -1f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(2800, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "neck"
+    )
+    val swing by transition.animateFloat(
+        initialValue = -1f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(900, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "swing"
+    )
+    val swingLeft by transition.animateFloat(
+        initialValue = -1f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1700, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "swingLeft"
+    )
+    // Head posture and hand energy follow what Vani is doing.
+    val headLean by animateFloatAsState(
+        targetValue = when {
+            hasError && !isSpeaking && !isThinking && !isListening -> 3f   // head drops a little
+            isThinking -> -4f                                               // tilts, considering
+            isListening -> 3.5f                                             // leans toward you
+            else -> 0f
+        },
+        animationSpec = tween(500),
+        label = "headLean"
+    )
+    val headDrop by animateFloatAsState(
+        targetValue = if (hasError && !isSpeaking && !isThinking && !isListening) 4f else 0f,
+        animationSpec = tween(500),
+        label = "headDrop"
+    )
+    // Gestures: NAMASTE and SALUTE are built from the current hands and head until pose art exists.
+    val rightLift by animateFloatAsState(
+        targetValue = when (gesture) {
+            VaniGesture.WAVE -> 40f
+            VaniGesture.THUMBS_UP -> 28f
+            VaniGesture.SALUTE -> 110f
+            VaniGesture.NAMASTE -> 20f
+            else -> 0f
+        },
+        animationSpec = tween(380),
+        label = "rightLift"
+    )
+    val rightExtraSwing by animateFloatAsState(
+        targetValue = if (gesture == VaniGesture.WAVE) 18f else 0f,
+        animationSpec = tween(300),
+        label = "rightExtraSwing"
+    )
+    val rightTilt by animateFloatAsState(
+        targetValue = when (gesture) {
+            VaniGesture.SALUTE -> -10f
+            VaniGesture.THUMBS_UP -> -6f
+            else -> 0f
+        },
+        animationSpec = tween(380),
+        label = "rightTilt"
+    )
+    val leftLift by animateFloatAsState(
+        targetValue = if (gesture == VaniGesture.NAMASTE) 22f else 0f,
+        animationSpec = tween(380),
+        label = "leftLift"
+    )
+    val nodAmp by animateFloatAsState(
+        targetValue = when (gesture) {
+            VaniGesture.NOD_YES -> 5f
+            VaniGesture.THUMBS_UP -> 3.5f
+            else -> 0f
+        },
+        animationSpec = tween(300),
+        label = "nodAmp"
+    )
+    val bow by animateFloatAsState(
+        targetValue = if (gesture == VaniGesture.NAMASTE) 7f else 0f,
+        animationSpec = tween(450),
+        label = "bow"
+    )
+    val gestureTilt by animateFloatAsState(
+        targetValue = if (gesture == VaniGesture.SALUTE) 3f else 0f,
+        animationSpec = tween(450),
+        label = "gestureTilt"
+    )
+    val rightHandAmp by animateFloatAsState(
+        targetValue = if (isSpeaking) 14f else if (isListening) 3f else 6f,
+        animationSpec = tween(400),
+        label = "rightHandAmp"
+    )
+    val leftHandBob by animateFloatAsState(
+        targetValue = if (isListening) 6f else 3.5f,
+        animationSpec = tween(400),
+        label = "leftHandBob"
     )
 
     val accent = when {
@@ -208,26 +320,51 @@ fun VoiceHomeScreen(
                         scaleY = breathe
                     }
             ) {
-                Image(
-                    painter = painterResource(R.drawable.vani_mascot_base),
-                    contentDescription = "Vani mascot",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.matchParentSize()
-                )
-                VaniFace(
-                    isListening = isListening,
-                    isThinking = isThinking,
-                    isSpeaking = isSpeaking,
-                    wave = { wave },
-                    hasError = hasError,
-                    micLevel = micLevel,
-                    modifier = Modifier
-                        .matchParentSize()
-                        .graphicsLayer {
-                            translationX = -float * 0.6f * density
-                            translationY = float * 0.2f * density
+                // The art is split into body, head and two hands that share one canvas size.
+                // This inner box has exactly the art's proportions, so the pivots below map exactly.
+                Box(modifier = Modifier.align(Alignment.Center).aspectRatio(435f / 450f)) {
+                    MascotLayer(R.drawable.vani_body)
+                    // Left hand (holding the mic): bobs gently, more while listening.
+                    MascotLayer(
+                        R.drawable.vani_hand_left,
+                        Modifier.graphicsLayer {
+                            transformOrigin = TransformOrigin(142f / 435f, 400f / 450f)
+                            rotationZ = swingLeft * 3.5f
+                            translationY = swingLeft * leftHandBob * density - leftLift * (size.height / 450f)
                         }
-                )
+                    )
+                    // Right hand (thumbs up): sways, and waves more while speaking.
+                    MascotLayer(
+                        R.drawable.vani_hand_right,
+                        Modifier.graphicsLayer {
+                            transformOrigin = TransformOrigin(336f / 435f, 392f / 450f)
+                            rotationZ = swing * (rightHandAmp + rightExtraSwing) + rightTilt
+                            translationY = -rightLift * (size.height / 450f)
+                        }
+                    )
+                    // Head pivots at the neck; the animated face rides on it.
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .graphicsLayer {
+                                transformOrigin = TransformOrigin(230f / 435f, 296f / 450f)
+                                rotationZ = neck * 2.2f + headLean + gestureTilt
+                                translationY = (headDrop + bow + swing * nodAmp +
+                                    (if (isSpeaking) wave * 2.5f else 0f)) * density
+                            }
+                    ) {
+                        MascotLayer(R.drawable.vani_head)
+                        VaniFace(
+                            isListening = isListening,
+                            isThinking = isThinking,
+                            isSpeaking = isSpeaking,
+                            wave = { wave },
+                            hasError = hasError,
+                            micLevel = micLevel,
+                            modifier = Modifier.matchParentSize()
+                        )
+                    }
+                }
             }
         }
 
@@ -527,4 +664,15 @@ private fun VaniFace(
             }
         }
     }
+}
+
+/** One full-canvas layer of the mascot art. All layers are the same size so they line up. */
+@Composable
+private fun BoxScope.MascotLayer(@DrawableRes id: Int, modifier: Modifier = Modifier) {
+    Image(
+        painter = painterResource(id),
+        contentDescription = null,
+        contentScale = ContentScale.FillBounds,
+        modifier = Modifier.matchParentSize().then(modifier)
+    )
 }

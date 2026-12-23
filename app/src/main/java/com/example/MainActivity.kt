@@ -142,6 +142,7 @@ import com.example.database.MemoryItem
 import com.example.database.ReminderItem
 import com.example.database.SmartDevice
 import com.example.ui.theme.MyApplicationTheme
+import com.example.ui.voice.VaniGesture
 import com.example.ui.voice.VoiceHomeScreen
 import com.example.viewmodel.AssistantViewModel
 import com.example.viewmodel.AgentStep
@@ -350,6 +351,7 @@ fun VaniAssistantApp(viewModel: AssistantViewModel = viewModel()) {
     // Read lazily (inside drawing) so the mic level doesn't recompose this whole screen.
     val micLevelState = viewModel.micLevel.collectAsState()
     val ttsReady by viewModel.isTtsReady.collectAsState()
+    val gestureNow by viewModel.gesture.collectAsState()
     var greetedThisLaunch by rememberSaveable { mutableStateOf(false) }
 
     // Say hello once a day when the voice home is first shown and the voice is ready.
@@ -366,6 +368,7 @@ fun VaniAssistantApp(viewModel: AssistantViewModel = viewModel()) {
                     hour < 17 -> "नमस्कार"
                     else -> "शुभ संध्या"
                 }
+                viewModel.playGesture(VaniGesture.NAMASTE, 3500L)
                 viewModel.speak("$hello! मैं वाणी हूँ। बताइए, मैं आपकी क्या मदद करूँ?")
             }
         }
@@ -448,6 +451,7 @@ fun VaniAssistantApp(viewModel: AssistantViewModel = viewModel()) {
                     isThinking = isThinkingNow,
                     isSpeaking = isSpeakingNow,
                     hasError = errorMessage != null,
+                    gesture = gestureNow,
                     micLevel = { micLevelState.value },
                     statusText = when {
                         isListeningNow -> "Listening…"
