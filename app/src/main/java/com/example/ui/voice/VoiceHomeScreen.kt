@@ -65,7 +65,7 @@ import kotlin.math.sin
 private val Cyan = Color(0xFF22D3EE)
 private val Violet = Color(0xFFA855F7)
 
-/** The voice-first home: dedicated Vani pose artwork, orbit rings, live waveform and a big mic. */
+/** The voice-first home: all 21 dedicated Vani poses, orbit rings, live waveform and a big mic. */
 @Composable
 fun VoiceHomeScreen(
     isListening: Boolean,
@@ -86,7 +86,7 @@ fun VoiceHomeScreen(
         initialValue = -6f,
         targetValue = 6f,
         animationSpec = infiniteRepeatable(
-            tween(2600, easing = FastOutSlowInEasing),
+            tween(if (gesture == VaniGesture.SLEEPY) 3400 else 2600, easing = FastOutSlowInEasing),
             RepeatMode.Reverse
         ),
         label = "float"
@@ -95,7 +95,7 @@ fun VoiceHomeScreen(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
-            tween(if (isThinking) 2000 else 9000, easing = LinearEasing),
+            tween(if (isThinking || gesture == VaniGesture.SEARCH) 2000 else 9000, easing = LinearEasing),
             RepeatMode.Restart
         ),
         label = "rings"
@@ -104,16 +104,22 @@ fun VoiceHomeScreen(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            tween(if (isSpeaking) 260 else 700, easing = LinearEasing),
+            tween(if (isSpeaking || gesture == VaniGesture.MUSIC) 260 else 700, easing = LinearEasing),
             RepeatMode.Reverse
         ),
         label = "wave"
     )
+    val swayDuration = when (gesture) {
+        VaniGesture.WAVE, VaniGesture.CELEBRATE -> 420
+        VaniGesture.MUSIC -> 480
+        VaniGesture.SLEEPY -> 2600
+        else -> 1800
+    }
     val sway by transition.animateFloat(
         initialValue = -1f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            tween(if (gesture == VaniGesture.WAVE || gesture == VaniGesture.CELEBRATE) 420 else 1800, easing = FastOutSlowInEasing),
+            tween(swayDuration, easing = FastOutSlowInEasing),
             RepeatMode.Reverse
         ),
         label = "sway"
@@ -129,6 +135,17 @@ fun VoiceHomeScreen(
         gesture == VaniGesture.WAVE -> R.drawable.vani_pose_wave
         gesture == VaniGesture.THUMBS_UP -> R.drawable.vani_pose_thumbs
         gesture == VaniGesture.CELEBRATE -> R.drawable.vani_pose_celebrate
+        gesture == VaniGesture.PROUD -> R.drawable.vani_pose_proud
+        gesture == VaniGesture.SURPRISED -> R.drawable.vani_pose_surprised
+        gesture == VaniGesture.READ -> R.drawable.vani_pose_read
+        gesture == VaniGesture.SHY -> R.drawable.vani_pose_shy
+        gesture == VaniGesture.LOVE -> R.drawable.vani_pose_love
+        gesture == VaniGesture.SLEEPY -> R.drawable.vani_pose_sleepy
+        gesture == VaniGesture.IDEA -> R.drawable.vani_pose_idea
+        gesture == VaniGesture.SORRY -> R.drawable.vani_pose_sorry
+        gesture == VaniGesture.MUSIC -> R.drawable.vani_pose_music
+        gesture == VaniGesture.SEARCH -> R.drawable.vani_pose_search
+        gesture == VaniGesture.OFFER -> R.drawable.vani_pose_offer
         isSpeaking -> R.drawable.vani_pose_speak
         isThinking -> R.drawable.vani_pose_think
         isListening -> R.drawable.vani_pose_listen
@@ -140,6 +157,9 @@ fun VoiceHomeScreen(
         targetValue = when {
             gesture == VaniGesture.SALUTE -> -2.2f
             gesture == VaniGesture.NAMASTE -> 1.8f
+            gesture == VaniGesture.PROUD -> -1.5f
+            gesture == VaniGesture.SORRY -> 2.8f
+            gesture == VaniGesture.SLEEPY -> 3.5f
             isThinking -> -2.5f
             showErrorPose -> 3f
             else -> 0f
@@ -150,18 +170,30 @@ fun VoiceHomeScreen(
     val bowDrop by animateFloatAsState(
         targetValue = when {
             gesture == VaniGesture.NAMASTE -> 6f
+            gesture == VaniGesture.SLEEPY -> 8f
+            gesture == VaniGesture.SORRY -> 5f
             showErrorPose -> 4f
             else -> 0f
         },
         animationSpec = tween(380),
         label = "bowDrop"
     )
+    val gesturePop by animateFloatAsState(
+        targetValue = when (gesture) {
+            VaniGesture.SURPRISED -> 1.05f
+            VaniGesture.IDEA, VaniGesture.PROUD -> 1.03f
+            else -> 1f
+        },
+        animationSpec = tween(260),
+        label = "gesturePop"
+    )
 
     val accent = when {
-        gesture == VaniGesture.CELEBRATE -> Cyan
-        showErrorPose -> Violet.copy(alpha = 0.85f)
+        gesture == VaniGesture.LOVE || gesture == VaniGesture.SHY -> Violet
+        gesture == VaniGesture.CELEBRATE || gesture == VaniGesture.IDEA || gesture == VaniGesture.MUSIC -> Cyan
+        showErrorPose || gesture == VaniGesture.SORRY -> Violet.copy(alpha = 0.85f)
         isListening -> Cyan
-        isThinking -> Violet
+        isThinking || gesture == VaniGesture.SEARCH || gesture == VaniGesture.READ -> Violet
         isSpeaking -> Cyan
         else -> Cyan.copy(alpha = 0.6f)
     }
@@ -246,19 +278,25 @@ fun VoiceHomeScreen(
                     .padding(horizontal = 8.dp)
                     .graphicsLayer {
                         val mic = if (isListening) micLevel() else 0f
-                        val celebrateHop = if (gesture == VaniGesture.CELEBRATE) -abs(sway) * 14f else 0f
+                        val bounceHop = when (gesture) {
+                            VaniGesture.CELEBRATE -> -abs(sway) * 14f
+                            VaniGesture.MUSIC -> -abs(sway) * 8f
+                            else -> 0f
+                        }
                         val speakBob = if (isSpeaking) (wave - 0.5f) * 5f else 0f
                         val nodHop = if (gesture == VaniGesture.NOD_YES) sway * 6f else 0f
                         val gestureRock = when (gesture) {
                             VaniGesture.WAVE -> sway * 4.5f
-                            VaniGesture.CELEBRATE -> sway * 3.5f
+                            VaniGesture.CELEBRATE, VaniGesture.MUSIC -> sway * 3.5f
+                            VaniGesture.LOVE, VaniGesture.SHY -> sway * 2.4f
                             VaniGesture.THUMBS_UP -> sway * 2f
+                            VaniGesture.SLEEPY -> sway * 1.5f
                             else -> sway * 0.6f
                         }
-                        val breathe = 1f + (float + 6f) / 12f * 0.016f + mic * 0.04f
+                        val breathe = gesturePop + (float + 6f) / 12f * 0.016f + mic * 0.04f
 
                         transformOrigin = TransformOrigin(0.5f, 0.72f)
-                        translationY = (float + bowDrop + celebrateHop + speakBob + nodHop) * density
+                        translationY = (float + bowDrop + bounceHop + speakBob + nodHop) * density
                         rotationZ = poseTilt + gestureRock
                         scaleX = breathe
                         scaleY = breathe
@@ -277,6 +315,17 @@ fun VoiceHomeScreen(
                         R.drawable.vani_pose_wave -> "Vani waving goodbye"
                         R.drawable.vani_pose_thumbs -> "Vani giving a thumbs up"
                         R.drawable.vani_pose_celebrate -> "Vani celebrating"
+                        R.drawable.vani_pose_proud -> "Vani looking proud"
+                        R.drawable.vani_pose_surprised -> "Vani looking surprised"
+                        R.drawable.vani_pose_read -> "Vani reading"
+                        R.drawable.vani_pose_shy -> "Vani feeling shy"
+                        R.drawable.vani_pose_love -> "Vani showing love"
+                        R.drawable.vani_pose_sleepy -> "Vani feeling sleepy"
+                        R.drawable.vani_pose_idea -> "Vani having an idea"
+                        R.drawable.vani_pose_sorry -> "Vani apologizing"
+                        R.drawable.vani_pose_music -> "Vani enjoying music"
+                        R.drawable.vani_pose_search -> "Vani searching"
+                        R.drawable.vani_pose_offer -> "Vani offering help"
                         R.drawable.vani_pose_speak -> "Vani speaking"
                         R.drawable.vani_pose_think -> "Vani thinking"
                         R.drawable.vani_pose_listen -> "Vani listening"
@@ -310,12 +359,12 @@ fun VoiceHomeScreen(
                 val phase = (i % 7) / 7f
                 val level = when {
                     isListening -> 0.10f + 0.90f * (mic * (0.5f + 0.5f * sin((wave + phase) * 6.28f)))
-                    active -> 0.25f + 0.75f * (0.5f + 0.5f * sin((wave + phase) * 6.28f))
+                    active || gesture == VaniGesture.MUSIC -> 0.25f + 0.75f * (0.5f + 0.5f * sin((wave + phase) * 6.28f))
                     else -> 0.08f
                 }
                 val barH = size.height * level
                 drawRoundRect(
-                    color = accent.copy(alpha = if (active) 0.95f else 0.35f),
+                    color = accent.copy(alpha = if (active || gesture == VaniGesture.MUSIC) 0.95f else 0.35f),
                     topLeft = Offset(i * gap + (gap - barW) / 2, (size.height - barH) / 2),
                     size = Size(barW, barH),
                     cornerRadius = CornerRadius(barW / 2)
