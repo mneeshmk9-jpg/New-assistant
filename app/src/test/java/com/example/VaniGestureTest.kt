@@ -27,6 +27,13 @@ class VaniGestureTest {
     }
 
     @Test
+    fun celebratePhrasesGiveCelebrate() {
+        assertEquals(VaniGesture.CELEBRATE, VaniGesture.fromUserText("शाबाश वाणी!"))
+        assertEquals(VaniGesture.CELEBRATE, VaniGesture.fromUserText("Awesome, great job"))
+        assertEquals(VaniGesture.CELEBRATE, VaniGesture.fromUserText("बधाई हो"))
+    }
+
+    @Test
     fun ordinaryRequestsDoNothing() {
         assertNull(VaniGesture.fromUserText("कल सुबह छह बजे का अलार्म लगाओ"))
         assertNull(VaniGesture.fromUserText("this is a longer sentence about shipping"))
