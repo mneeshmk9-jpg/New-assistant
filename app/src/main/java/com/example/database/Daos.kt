@@ -105,6 +105,9 @@ interface ReminderDao {
     @Query("SELECT * FROM reminders ORDER BY timestamp DESC")
     fun getAllReminders(): Flow<List<ReminderItem>>
 
+    @Query("SELECT * FROM reminders WHERE completed = 0 AND dueTimeMillis IS NOT NULL AND dueTimeMillis > :nowMillis")
+    suspend fun getUpcoming(nowMillis: Long): List<ReminderItem>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertReminder(reminder: ReminderItem): Long
 

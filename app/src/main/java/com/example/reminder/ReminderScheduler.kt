@@ -12,6 +12,10 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.example.database.AppDatabase
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 /**
  * Schedules reminder alarms. Called only after the reminder has been approved and persisted,
@@ -99,6 +103,21 @@ object ReminderScheduler {
         return true
     }
 
+    /**
+     * Re-registers every pending reminder. Android forgets alarms after a reboot or an app update,
+     * so this runs from [ReminderBootReceiver]. Re-scheduling the same id just replaces its alarm.
+     */
+    suspend fun rescheduleAll(context: Context): Int {
+        val now = System.currentTimeMillis()
+        val dao = AppDatabase.getDatabase(context).reminderDao()
+        var count = 0
+        for (reminder in dao.getUpcoming(now)) {
+            if (schedule(context, reminder.id.toLong(), reminder.title, reminder.dueTimeMillis, now)) count++
+        }
+        Log.d(TAG, "Re-scheduled $count reminder(s)")
+        return count
+    }
+
     fun showNotification(context: Context, reminderId: Long, title: String) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) !=
@@ -139,5 +158,27 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
         val reminderId = intent.getLongExtra(ReminderScheduler.EXTRA_REMINDER_ID, -1L)
         val title = intent.getStringExtra(ReminderScheduler.EXTRA_TITLE) ?: "Reminder"
         ReminderScheduler.showNotification(context, reminderId, title)
+    }
+}
+
+/** Puts pending reminders back after the phone restarts or the app is updated. */
+class ReminderBootReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val action = intent.action
+        if (action != Intent.ACTION_BOOT_COMPLETED &&
+            action != Intent.ACTION_MY_PACKAGE_REPLACED &&
+            action != "android.intent.action.QUICKBOOT_POWERON"
+        ) return
+        val pending = goAsync()
+        val appContext = context.applicationContext
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                ReminderScheduler.rescheduleAll(appContext)
+            } catch (e: Exception) {
+                Log.w("RohitReminder", "Could not re-schedule reminders", e)
+            } finally {
+                pending.finish()
+            }
+        }
     }
 }

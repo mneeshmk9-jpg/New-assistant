@@ -1314,11 +1314,12 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                 return@launch
             }
 
-            // Fallback: Check Gemini API Key
+            // Fallback: direct Gemini key, for debug builds only. Release builds never call Gemini
+            // from the phone, so a key can't be pulled out of a shipped APK.
             val apiKey = BuildConfig.GEMINI_API_KEY
-            if (apiKey.isEmpty() || apiKey == "MY_GEMINI_API_KEY") {
+            if (!BuildConfig.DEBUG || apiKey.isEmpty() || apiKey == "MY_GEMINI_API_KEY") {
                 _isThinking.value = false
-                val errorMsg = "Gemini API key is not set. Please add it securely using the Secrets panel in AI Studio."
+                val errorMsg = "Vani token is not set. Open Settings and add your Vani device token."
                 if (isTemp) {
                     val assistantMsg = ConversationMessage(
                         id = (System.currentTimeMillis() + 1).toInt(),
@@ -1337,7 +1338,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
                     )
                     repository.insertMessage(assistantMsg)
                 }
-                speak("Please configure your Gemini API Key in the Secrets panel.")
+                speak("Please add your Vani token in Settings.")
                 return@launch
             }
 
