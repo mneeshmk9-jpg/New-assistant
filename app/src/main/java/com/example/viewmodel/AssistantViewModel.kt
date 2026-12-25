@@ -90,6 +90,18 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     private val _isSpeaking = MutableStateFlow(false)
     val isSpeaking: StateFlow<Boolean> = _isSpeaking.asStateFlow()
 
+    // Lip-sync: true only while sound is really coming out of the speaker (not while the voice
+    // is still being prepared), and the mouth opens on each spoken word.
+    private val _isVoicePlaying = MutableStateFlow(false)
+    val isVoicePlaying: StateFlow<Boolean> = _isVoicePlaying.asStateFlow()
+    private val _mouthOpen = MutableStateFlow(false)
+    val mouthOpen: StateFlow<Boolean> = _mouthOpen.asStateFlow()
+    private var lastWordAt = 0L
+    // The exact text each utterance speaks, so a spoken word can trigger its gesture at that moment.
+    private val spokenTexts = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private var mouthJob: kotlinx.coroutines.Job? = null
+    private var mouthTickerJob: kotlinx.coroutines.Job? = null
+
     private val _isWakeWordModeActive = MutableStateFlow(false)
     val isWakeWordModeActive: StateFlow<Boolean> = _isWakeWordModeActive.asStateFlow()
 
@@ -885,17 +897,86 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             textToSpeech?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {
                     _isSpeaking.value = true
+                    onVoiceAudioStarted()
+                    scheduleGestureFallback(utteranceId)
+                }
+                override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
+                    onWordSpoken(end - start)
+                    gestureForSpokenWord(utteranceId, start, end)
+                }
+                override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                    onVoiceAudioStopped()
                 }
                 override fun onDone(utteranceId: String?) {
+                    onVoiceAudioStopped()
                     handleUtteranceFinished(utteranceId)
                 }
                 override fun onError(utteranceId: String?) {
+                    onVoiceAudioStopped()
                     handleUtteranceFinished(utteranceId)
                 }
             })
         } else {
             Log.e("RohitAI", "TTS Initialization failed")
         }
+    }
+
+    /** Sound has started: if the voice engine reports no word timing, the mouth falls back to a steady rhythm. */
+    private fun onVoiceAudioStarted() {
+        _isVoicePlaying.value = true
+        mouthTickerJob?.cancel()
+        mouthTickerJob = viewModelScope.launch {
+            var open = false
+            while (true) {
+                kotlinx.coroutines.delay(260)
+                if (System.currentTimeMillis() - lastWordAt > 700L) {
+                    open = !open
+                    _mouthOpen.value = open
+                }
+            }
+        }
+    }
+
+    /** One word is being spoken right now: open the mouth for about as long as the word lasts. */
+    private fun onWordSpoken(length: Int) {
+        lastWordAt = System.currentTimeMillis()
+        _mouthOpen.value = true
+        mouthJob?.cancel()
+        mouthJob = viewModelScope.launch {
+            kotlinx.coroutines.delay((length * 55L).coerceIn(110L, 300L))
+            _mouthOpen.value = false
+        }
+    }
+
+    /** Plays the gesture for the word being spoken right now, so body and voice move together. */
+    private fun gestureForSpokenWord(utteranceId: String?, start: Int, end: Int) {
+        if (utteranceId == null || _gesture.value != VaniGesture.NONE) return
+        val text = spokenTexts[utteranceId] ?: return
+        val from = start.coerceIn(0, text.length)
+        val to = end.coerceIn(from, text.length)
+        val word = text.substring(from, to)
+        if (word.isBlank()) return
+        VaniGesture.fromUserText(word)?.let { playGesture(it, 2000L) }
+    }
+
+    /** Engines that never report word timing: after a moment, use the first gesture word of the sentence. */
+    private fun scheduleGestureFallback(utteranceId: String?) {
+        if (utteranceId == null) return
+        val startedAt = System.currentTimeMillis()
+        viewModelScope.launch {
+            kotlinx.coroutines.delay(450)
+            if (lastWordAt >= startedAt || _gesture.value != VaniGesture.NONE) return@launch
+            val text = spokenTexts[utteranceId] ?: return@launch
+            text.split(Regex("\\s+")).firstNotNullOfOrNull { VaniGesture.fromUserText(it) }
+                ?.let { playGesture(it, 2000L) }
+        }
+    }
+
+    private fun onVoiceAudioStopped() {
+        _isVoicePlaying.value = false
+        mouthTickerJob?.cancel()
+        mouthJob?.cancel()
+        _mouthOpen.value = false
     }
 
     /** Prefers the highest-quality installed (offline) voice for the current language. */
@@ -933,6 +1014,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     private fun handleUtteranceFinished(utteranceId: String?) {
+        if (utteranceId != null) spokenTexts.remove(utteranceId)
         if (utteranceId != null && (utteranceId.startsWith("StreamSpeech_") || utteranceId.startsWith("VaniStreamSpeech_"))) {
             activeUtterances.remove(utteranceId)
             if (activeUtterances.isEmpty() && streamFinished) {
@@ -1025,6 +1107,7 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             val params = Bundle().apply {
                 putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, "RohitSpeechId")
             }
+            spokenTexts["RohitSpeechId"] = spoken
             textToSpeech?.speak(spoken, TextToSpeech.QUEUE_FLUSH, params, "RohitSpeechId")
         }
     }
@@ -1037,12 +1120,14 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
             val params = Bundle().apply {
                 putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, utteranceId)
             }
+            spokenTexts[utteranceId] = spoken
             textToSpeech?.speak(spoken, TextToSpeech.QUEUE_ADD, params, utteranceId)
         }
     }
 
     fun stopSpeaking() {
         textToSpeech?.stop()
+        onVoiceAudioStopped()
         _isSpeaking.value = false
     }
 
@@ -1259,7 +1344,6 @@ class AssistantViewModel(application: Application) : AndroidViewModel(applicatio
     // --- Core LLM Reasoning & Action Loop ---
     fun processUserQuery(query: String) {
         if (query.trim().isEmpty()) return
-        VaniGesture.fromUserText(query)?.let { playGesture(it) }
 
         viewModelScope.launch {
             _isThinking.value = true

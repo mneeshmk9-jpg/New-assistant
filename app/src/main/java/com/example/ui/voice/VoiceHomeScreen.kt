@@ -44,6 +44,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -78,6 +79,8 @@ fun VoiceHomeScreen(
     hasError: Boolean = false,
     gesture: VaniGesture = VaniGesture.NONE,
     micLevel: () -> Float = { 0f },
+    voicePlaying: Boolean = false,
+    mouthOpen: () -> Boolean = { false },
     modifier: Modifier = Modifier
 ) {
     val transition = rememberInfiniteTransition(label = "vani-home")
@@ -128,6 +131,27 @@ fun VoiceHomeScreen(
     val active = isListening || isThinking || isSpeaking
     val showErrorPose = hasError && !active
 
+    // Mouth follows the real voice: it moves only while sound is playing, one opening per spoken word.
+    val speakingNow = isSpeaking && voicePlaying
+    val mouthIsOpen = speakingNow && mouthOpen()
+
+    // Ripples under Vani, like sound spreading out from a speaker below her.
+    val ripple by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1500, easing = LinearEasing), RepeatMode.Restart),
+        label = "ripple"
+    )
+    val ringBase by animateFloatAsState(
+        targetValue = when {
+            speakingNow -> if (mouthIsOpen) 1f else 0.55f
+            isThinking -> 0.35f
+            else -> 0.12f
+        },
+        animationSpec = tween(110),
+        label = "ringBase"
+    )
+
     // Pick the dedicated full-body pose illustration for the active gesture or state.
     val poseRes = when {
         gesture == VaniGesture.NAMASTE -> R.drawable.vani_pose_namaste
@@ -146,7 +170,7 @@ fun VoiceHomeScreen(
         gesture == VaniGesture.MUSIC -> R.drawable.vani_pose_music
         gesture == VaniGesture.SEARCH -> R.drawable.vani_pose_search
         gesture == VaniGesture.OFFER -> R.drawable.vani_pose_offer
-        isSpeaking -> R.drawable.vani_pose_speak
+        speakingNow -> if (mouthIsOpen) R.drawable.vani_pose_speak else R.drawable.vani_pose_idle
         isThinking -> R.drawable.vani_pose_think
         isListening -> R.drawable.vani_pose_listen
         showErrorPose -> R.drawable.vani_pose_confused
@@ -270,6 +294,107 @@ fun VoiceHomeScreen(
                         )
                     }
                 }
+
+                // Glowing round stand under Vani (like a hologram speaker). Its rings brighten and
+                // ripple outward with her voice, and a soft beam of light rises from it.
+                val level = (if (isListening) 0.2f + 0.8f * micLevel() else ringBase).coerceIn(0f, 1f)
+                val cx = size.width / 2f
+                val cy = top + d * 0.89f
+                val rw = d * 0.30f
+                val rh = rw * 0.23f
+                val th = d * 0.035f
+
+                // Beam of light going up toward Vani
+                val beam = Path().apply {
+                    moveTo(cx - rw * 0.55f, cy)
+                    lineTo(cx - rw * 0.95f, cy - d * 0.42f)
+                    lineTo(cx + rw * 0.95f, cy - d * 0.42f)
+                    lineTo(cx + rw * 0.55f, cy)
+                    close()
+                }
+                drawPath(
+                    path = beam,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(Color.Transparent, accent.copy(alpha = 0.06f + 0.20f * level)),
+                        startY = cy - d * 0.42f,
+                        endY = cy
+                    )
+                )
+                // Stand: dark glass side, glowing lower edge, then the top surface
+                drawOval(
+                    color = Color(0xFF14102A),
+                    topLeft = Offset(cx - rw, cy + th - rh),
+                    size = Size(rw * 2f, rh * 2f)
+                )
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(Color(0xFF241A4A), Color(0xFF0C0A1C)),
+                        startY = cy,
+                        endY = cy + th
+                    ),
+                    topLeft = Offset(cx - rw, cy),
+                    size = Size(rw * 2f, th)
+                )
+                drawOval(
+                    color = Violet.copy(alpha = 0.35f + 0.4f * level),
+                    topLeft = Offset(cx - rw, cy + th - rh),
+                    size = Size(rw * 2f, rh * 2f),
+                    style = Stroke(width = 2.dp.toPx())
+                )
+                // Top surface: dark at the rim, with a bright pure-glow core in the middle
+                drawOval(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.55f + 0.40f * level),
+                            accent.copy(alpha = 0.50f + 0.40f * level),
+                            accent.copy(alpha = 0.16f + 0.14f * level),
+                            Color(0xFF0A0818)
+                        ),
+                        center = Offset(cx, cy),
+                        radius = rw
+                    ),
+                    topLeft = Offset(cx - rw, cy - rh),
+                    size = Size(rw * 2f, rh * 2f)
+                )
+                // Soft bloom of light spilling out around the core
+                drawOval(
+                    brush = Brush.radialGradient(
+                        colors = listOf(accent.copy(alpha = 0.25f + 0.35f * level), Color.Transparent),
+                        center = Offset(cx, cy),
+                        radius = rw * 1.25f
+                    ),
+                    topLeft = Offset(cx - rw * 1.25f, cy - rh * 2.2f),
+                    size = Size(rw * 2.5f, rh * 4.4f)
+                )
+                drawOval(
+                    color = accent.copy(alpha = 0.55f + 0.45f * level),
+                    topLeft = Offset(cx - rw, cy - rh),
+                    size = Size(rw * 2f, rh * 2f),
+                    style = Stroke(width = (2f + 1.5f * level).dp.toPx())
+                )
+                // Steady rings on the top surface
+                for (i in 1..3) {
+                    val f = i * 0.24f
+                    drawOval(
+                        color = accent.copy(alpha = 0.25f + 0.55f * level),
+                        topLeft = Offset(cx - rw * f, cy - rh * f),
+                        size = Size(rw * f * 2f, rh * f * 2f),
+                        style = Stroke(width = (1f + 1.5f * level).dp.toPx())
+                    )
+                }
+                // Ripples spreading out from the centre with every spoken word
+                if (level > 0.15f) {
+                    for (i in 0..2) {
+                        val k = (ripple + i / 3f) % 1f
+                        val f = 0.15f + 1.0f * k
+                        drawOval(
+                            color = accent.copy(alpha = (1f - k) * 0.8f * level),
+                            topLeft = Offset(cx - rw * f, cy - rh * f),
+                            size = Size(rw * f * 2f, rh * f * 2f),
+                            style = Stroke(width = 2.dp.toPx())
+                        )
+                    }
+                }
             }
 
             Box(
@@ -305,7 +430,7 @@ fun VoiceHomeScreen(
             ) {
                 Crossfade(
                     targetState = poseRes,
-                    animationSpec = tween(260, easing = FastOutSlowInEasing),
+                    animationSpec = tween(if (speakingNow) 90 else 260, easing = FastOutSlowInEasing),
                     modifier = Modifier.fillMaxSize(),
                     label = "vani-pose"
                 ) { resId ->

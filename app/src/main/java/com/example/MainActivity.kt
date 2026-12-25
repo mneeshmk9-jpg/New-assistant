@@ -350,6 +350,8 @@ fun VaniAssistantApp(viewModel: AssistantViewModel = viewModel()) {
     val isSpeakingNow by viewModel.isSpeaking.collectAsState()
     // Read lazily (inside drawing) so the mic level doesn't recompose this whole screen.
     val micLevelState = viewModel.micLevel.collectAsState()
+    val voicePlayingState = viewModel.isVoicePlaying.collectAsState()
+    val mouthOpenState = viewModel.mouthOpen.collectAsState()
     val ttsReady by viewModel.isTtsReady.collectAsState()
     val gestureNow by viewModel.gesture.collectAsState()
     var greetedThisLaunch by rememberSaveable { mutableStateOf(false) }
@@ -368,7 +370,6 @@ fun VaniAssistantApp(viewModel: AssistantViewModel = viewModel()) {
                     hour < 17 -> "नमस्कार"
                     else -> "शुभ संध्या"
                 }
-                viewModel.playGesture(VaniGesture.NAMASTE, 3500L)
                 viewModel.speak("$hello! मैं वाणी हूँ। बताइए, मैं आपकी क्या मदद करूँ?")
             }
         }
@@ -453,6 +454,8 @@ fun VaniAssistantApp(viewModel: AssistantViewModel = viewModel()) {
                     hasError = errorMessage != null,
                     gesture = gestureNow,
                     micLevel = { micLevelState.value },
+                    voicePlaying = voicePlayingState.value,
+                    mouthOpen = { mouthOpenState.value },
                     statusText = when {
                         isListeningNow -> "Listening…"
                         isThinkingNow -> "Vani is thinking…"
